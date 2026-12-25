@@ -11,6 +11,10 @@
 
 [简体中文](README.md) · [English](README.en.md)
 
+<br/>
+
+<img src="docs/screenshots/dashboard-light-en.png" alt="My AI Toolbox English Light Dashboard" width="100%" />
+
 </div>
 
 ---
@@ -33,6 +37,18 @@ New AI tools ship every day, yet most installs stay trapped inside a single chat
 - **Live Status Inspection**: Checks real local binary versions and project install paths instead of relying on stale notes.
 - **Three Interfaces, One Core**: Global CLI (ready for Cursor / Codex / Claude Code and other AI assistants), local Visual Web Dashboard (Dark/Light + EN/ZH toggle), and iframe-embeddable HTTP APIs.
 - **Zero External Dependencies**: Runs natively on Node.js 20+ with no build step.
+
+---
+
+## Screenshots
+
+| OLED Dark Mode (Chinese) | One-Click Install & AI Assist Workbench |
+|---|---|
+| ![OLED Dark Chinese Mode](docs/screenshots/dashboard-dark-zh.png) | ![Install Workbench](docs/screenshots/install-workbench.png) |
+
+**Local Settings (AI Engine & Custom Personal Git Data Repo):**
+
+<img src="docs/screenshots/settings-modal.png" alt="Local Settings Modal: AI Engine and Personal Git Sync" width="88%" />
 
 ---
 
