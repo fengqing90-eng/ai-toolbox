@@ -169,19 +169,26 @@
     </div>
   </div>
 
-  <!-- 收录新工具弹窗（默认极简：贴地址一键解析 -> 预览确认；支持 AI 深度解析） -->
+  <!-- 收录新工具弹窗（大尺寸、支持拖拽缩放与最大化、实时流式解析日志） -->
   <div id="addModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">
-    <div class="dialog">
+    <div id="addDialogBox" class="dialog dialog-resizable">
       <div class="drawer-header">
         <div>
           <h2 id="addModalTitle" data-i18n="addModalTitle">收录新工具到本机数据仓</h2>
           <p class="dialog-sub" data-i18n="addModalSub"></p>
         </div>
-        <button type="button" class="icon-btn" id="closeAddBtn" aria-label="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
-        </button>
+        <div class="dialog-header-actions">
+          <button type="button" class="icon-btn" id="toggleAddMaxBtn" aria-label="Toggle Fullsize" title="放大 / 还原窗口">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="closeAddBtn" aria-label="Close">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <form id="addForm" class="form-body">
@@ -193,6 +200,21 @@
             <button type="button" id="aiAnalyzeBtn" class="btn btn-primary" data-i18n="btnAiParse">AI 深度解析</button>
           </div>
           <span class="field-hint" data-i18n="parseHint"></span>
+        </div>
+
+        <!-- 实时流式解析进度与输出终端 -->
+        <div id="parseStreamPanel" class="stream-panel hidden">
+          <div class="stream-header">
+            <div class="stream-status-left">
+              <span id="parseStreamDot" class="stream-dot is-running" aria-hidden="true"></span>
+              <span id="parseStreamStage" class="stream-stage">...</span>
+            </div>
+            <div class="stream-status-right">
+              <span id="parseStreamTimer" class="stream-timer">00:00</span>
+              <button type="button" id="toggleStreamLogBtn" class="btn btn-ghost btn-sm" data-i18n="btnToggleLog">收起日志</button>
+            </div>
+          </div>
+          <pre id="parseStreamLog" class="stream-log" aria-live="polite"></pre>
         </div>
 
         <div id="parsedPreview" class="parsed-preview hidden"></div>
@@ -291,9 +313,9 @@
     </div>
   </div>
 
-  <!-- 本机设置弹窗（AI 引擎 + 个人 Git 数据仓 + 扫描路径） -->
+  <!-- 本机设置弹窗（支持拖拽缩放） -->
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
-    <div class="dialog dialog-wide">
+    <div class="dialog dialog-wide dialog-resizable">
       <div class="drawer-header">
         <div>
           <h2 id="settingsModalTitle" data-i18n="settingsTitle">我的AI工具箱 · 本机设置</h2>
@@ -408,6 +430,12 @@
         </div>
       </form>
     </div>
+  </div>
+
+  <!-- 页面内双语 Toast 提示条（替代原生 alert，支持可点击 PR 链接） -->
+  <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite">
+    <div id="toastContent" class="toast-content"></div>
+    <button type="button" id="closeToastBtn" class="icon-btn" aria-label="Close">✕</button>
   </div>
 
   <script src="/i18n.js"></script>

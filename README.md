@@ -42,13 +42,13 @@ AI 工具每天层出不穷，但装完往往只停留在某一次对话记忆�
 
 ## 界面预览
 
-| 英文 & 浅色模式 | 一键安装 & AI 辅助工作台 |
+| 英文 & 浅色模式 | 贴链接流式 AI 深度解析（mini-SWE-agent） |
 |---|---|
-| ![English Light Mode](docs/screenshots/dashboard-light-en.png) | ![Install Workbench](docs/screenshots/install-workbench.png) |
+| ![English Light Mode](docs/screenshots/dashboard-light-en.png) | ![AI Stream Parse](docs/screenshots/add-tool-ai-parse.png) |
 
-**本机设置（AI 引擎 + 自定义个人 Git 数据仓）：**
-
-<img src="docs/screenshots/settings-modal.png" alt="本机设置弹窗：AI 引擎与自定义 Git 数据仓同步" width="88%" />
+| 一键安装 & AI 辅助工作台 | 本机设置（AI 引擎 + 自定义 Git 数据仓） |
+|---|---|
+| ![Install Workbench](docs/screenshots/install-workbench.png) | ![Settings Modal](docs/screenshots/settings-modal.png) |
 
 ---
 
