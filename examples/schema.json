@@ -20,6 +20,18 @@
       "type": "string",
       "enum": ["skill", "cli-tool", "sandbox-agent", "mcp", "sdk-package", "template"]
     },
+    "sourceType": {
+      "type": "string",
+      "enum": ["github", "local", "custom"]
+    },
+    "deliveryMode": {
+      "type": "string",
+      "enum": ["shared", "project"],
+      "description": "shared = install once locally and share across all AI clients; project = embed dependency/code into target project."
+    },
+    "skillName": { "type": "string" },
+    "localPath": { "type": "string" },
+    "triggers": { "type": "array", "items": { "type": "string" } },
     "category": { "type": "string" },
     "tags": { "type": "array", "items": { "type": "string" } },
     "summary": { "type": "string" },
@@ -49,7 +61,7 @@
         "properties": {
           "id": { "type": "string" },
           "label": { "type": "string" },
-          "scope": { "type": "string", "enum": ["global", "project", "bot", "service"] },
+          "scope": { "type": "string", "enum": ["shared", "global", "project", "bot", "service"] },
           "env": { "type": "string", "enum": ["ade", "business", "both"] },
           "detectCmd": { "type": "string" },
           "detectPath": { "type": "string" },

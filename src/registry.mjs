@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { getDataPaths, loadConfig } from './config.mjs';
+import { expandHome, getDataPaths, loadConfig } from './config.mjs';
 import { buildShellEnv } from './shell.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -112,14 +112,64 @@ function runDetectCommand(cmd) {
  * 检测某个工具在当前机器上的实时安装状态
  */
 export function detectToolStatus(tool, localState = loadLocalState()) {
+  const { storeSkillsDir } = getDataPaths();
   const targetStatuses = [];
   let installedAnywhere = false;
   let primaryVersion = '';
 
   const toolRecords = localState.installs.filter((item) => item.toolId === tool.id);
 
+  // 检测单源共享型 Skill（直接读 localPath 或 ~/.ai-toolbox/store/skills/<name>/SKILL.md）
+  let sharedSkillPath = '';
+  if (tool.type === 'skill') {
+    if (tool.localPath && fs.existsSync(path.join(expandHome(tool.localPath), 'SKILL.md'))) {
+      sharedSkillPath = expandHome(tool.localPath);
+    } else {
+      const names = [tool.skillName, tool.id, tool.id.replace(/-skill$/, '')].filter(Boolean);
+      for (const n of names) {
+        const candidate = path.join(storeSkillsDir, n);
+        if (fs.existsSync(path.join(candidate, 'SKILL.md'))) {
+          sharedSkillPath = candidate;
+          break;
+        }
+      }
+    }
+  }
+
   for (const target of tool.targets || []) {
-    if (target.scope === 'global' || target.scope === 'service') {
+    if (target.scope === 'shared') {
+      let installed = false;
+      let version = '';
+      if (sharedSkillPath) {
+        installed = true;
+        try {
+          const content = fs.readFileSync(path.join(sharedSkillPath, 'SKILL.md'), 'utf8');
+          const vm = content.match(/^version:\s*["']?([^\s"']+)["']?/m);
+          if (vm) version = vm[1];
+        } catch {
+          // ignore
+        }
+        const rec = toolRecords.find((r) => r.targetId === target.id);
+        if (!version && rec?.installedVersion) version = rec.installedVersion;
+        if (!version && tool.latestVersion) version = tool.latestVersion;
+      } else if (target.detectCmd) {
+        const res = runDetectCommand(target.detectCmd);
+        installed = res.ok;
+      }
+      if (installed) {
+        installedAnywhere = true;
+        if (!primaryVersion && version) primaryVersion = version;
+      }
+      targetStatuses.push({
+        targetId: target.id,
+        label: target.label,
+        scope: target.scope,
+        env: target.env,
+        installed,
+        version,
+        locations: installed ? ['shared'] : [],
+      });
+    } else if (target.scope === 'global' || target.scope === 'service') {
       let installed = false;
       let version = '';
       if (target.detectCmd) {
@@ -572,19 +622,27 @@ export function fetchGithubRepoMeta(repoSlug) {
   const targets = extractInstallRecipes(readme, { repoUrl, slugId, inferredType: type });
 
   const hasProjectTarget = targets.some((t) => t.scope === 'project');
+  const deliveryMode =
+    type === 'sdk-package' || type === 'template' ? 'project' : 'shared';
   const canEmbedInProject =
-    type === 'skill' || type === 'sdk-package' || type === 'template' || hasProjectTarget;
+    type === 'sdk-package' || type === 'template' || hasProjectTarget;
   const applicableTo = ['ade'];
   if (canEmbedInProject || type === 'sandbox-agent' || type === 'mcp' || /\b(sdk|api|server|automation)\b/.test(lowerAll)) {
     applicableTo.push('business');
   }
 
-  const projectIntegrationNote = canEmbedInProject
-    ? `Can be integrated into target projects or IDE/ADE (${targets.length} install recipe(s) detected).`
-    : 'Runs primarily as a standalone local tool or external automation runner alongside your projects.';
-  const projectIntegrationNoteZh = canEmbedInProject
-    ? `可直接集成到指定业务项目或开发环境（检测到 ${targets.length} 个可用安装配方）。`
-    : '主要作为本机独立工具或外部自动化程序运行，在开发/测试阶段配合项目使用。';
+  const projectIntegrationNote =
+    deliveryMode === 'shared'
+      ? type === 'skill'
+        ? '本机统一安装一份到共享技能库（~/.ai-toolbox/store/skills），通过软链给所有 IDE/ADE 共用，无需拷贝到每个项目。'
+        : '本机统一安装一份全局共用，所有 IDE/ADE 会话通过自动路由表按需直接调用。'
+      : `可直接作为依赖或模板集成到指定业务项目（检测到 ${targets.length} 个安装配方）。`;
+  const projectIntegrationNoteEn =
+    deliveryMode === 'shared'
+      ? type === 'skill'
+        ? 'Install once into the unified local shared store (~/.ai-toolbox/store/skills) and share across all IDE/ADE clients via symlinks.'
+        : 'Install once locally and share across all AI sessions via the auto-generated router.'
+      : `Embed directly into target business projects (${targets.length} install recipe(s) detected).`;
 
   const usage = [];
   if (targets[0]?.detectCmd) {
@@ -600,6 +658,8 @@ export function fetchGithubRepoMeta(repoSlug) {
     name: data.name || parts[1],
     nameWithOwner: data.nameWithOwner || ownerRepo,
     type,
+    sourceType: 'github',
+    deliveryMode,
     category: categoryZh,
     summary: summaryEn,
     repo: repoUrl,
@@ -611,18 +671,18 @@ export function fetchGithubRepoMeta(repoSlug) {
     tags,
     applicableTo,
     canEmbedInProject,
-    projectIntegrationNote: projectIntegrationNoteZh,
+    projectIntegrationNote,
     targets,
     usage,
     i18n: {
       en: {
         category,
         summary: summaryEn,
-        projectIntegrationNote,
+        projectIntegrationNote: projectIntegrationNoteEn,
       },
       'zh-CN': {
         category: categoryZh,
-        projectIntegrationNote: projectIntegrationNoteZh,
+        projectIntegrationNote,
       },
     },
     rootFiles: rootFiles.slice(0, 12),

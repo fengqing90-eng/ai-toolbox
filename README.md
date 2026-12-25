@@ -33,7 +33,8 @@ AI 工具每天层出不穷，但装完往往只停留在某一次对话记忆�
 ## 核心特性
 
 - **程序与个人数据解耦**：本仓库不含任何个人数据；你的清单默认存放在 `~/.ai-toolbox/data`，可绑定任意私有 Git 仓库（GitHub / GitLab / 内网 Git）跨设备同步。
-- **规则快解析 + 可配置 AI 引擎**：贴一个 GitHub 链接即可通过本机 `gh` 秒级提取元信息与安装配方（零模型消耗）；在「设置」中配置本机 AI CLI（`codex`、`claude`、`pi`、`gemini` 或自定义模板）或 OpenAI 兼容 API 后，可启用 **AI 深度解析** 与 **AI 辅助安装 / 排障**。
+- **单源共享 + 自动路由表（不再重复拷贝）**：共享型能力（Skill / CLI / MCP / 沙箱）本机只装一份到统一共享库（`~/.ai-toolbox/store/skills`），自动软链给全部 AI 客户端共用，并自动维护 `~/.ai-toolbox/ROUTER.md` 动态路由表，让 AI 在任意会话按场景直接定位；仅真正的业务代码依赖（SDK / 模板）按需集成进项目。
+- **同时支持 GitHub 与本机自建 Skill**：不仅支持贴 GitHub 链接（规则快解析 + 可配置 AI 深度解析与辅助安装），也支持直接收录你本机自己写的 Skill（读取 `SKILL.md`，软链原目录或托管共享库）。
 - **实时状态检测**：自动检查本机命令版本与项目安装路径，真实区分「已安装」与「收藏待装」。
 - **三端共用一套底座**：全局 CLI（适配 Cursor / Codex / Claude Code 等 AI 助手）、本地可视化 Web 面板（深浅主题 + 中英文切换），以及支持 iframe 嵌入的 HTTP API。
 - **零外部依赖**：基于 Node.js 20+ 原生能力运行，克隆即用。
@@ -102,10 +103,12 @@ toolbox ui
 toolbox list                                  # 查看全部工具与实时状态
 toolbox search <关键词> --json                 # 检索工具（供 AI 助手调用）
 toolbox show <工具ID>                         # 查看详情与安装配方
-toolbox add --from-github owner/repo [--ai]   # 收录新工具（加 --ai 启用深度解析）
+toolbox add --from-github owner/repo [--ai]   # 收录 GitHub 工具（加 --ai 深度解析）
+toolbox add --from-local <skill目录>          # 收录本机自建 Skill 并全局软链共用
 toolbox install <工具ID> [--dir <项目>] [--dry-run | --ai]
 toolbox config show                           # 查看本机配置与同步状态
-toolbox setup-ai [--dry-run]                  # 一键让本机 AI 助手自动发现工具箱
+toolbox setup-ai [--dry-run]                  # 一键让本机 AI 助手自动发现工具箱与路由表
+toolbox sync-router                           # 重建 ~/.ai-toolbox/ROUTER.md 自动路由表
 toolbox pull / toolbox sync                   # 拉取或推送个人 Git 数据仓
 toolbox ui --port 4173                        # 启动 Web 面板与 HTTP API
 ```

@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { exec } from 'node:child_process';
-import { getSafeConfigForClient, loadConfig, saveConfig } from './config.mjs';
+import { getDataPaths, getSafeConfigForClient, loadConfig, saveConfig } from './config.mjs';
 import {
   getDataGitStatus,
   initOrBindDataRepo,
@@ -15,6 +15,8 @@ import {
   detectAvailableAiClis,
   testAiConfig,
 } from './ai.mjs';
+import { inspectLocalSkill, registerLocalSkill } from './local-skill.mjs';
+import { syncRouterFile, syncSharedSkillSymlinks } from './router.mjs';
 import {
   REPO_ROOT,
   detectToolStatus,
@@ -123,9 +125,55 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
 
       // 2. 配置管理（本机 ~/.ai-toolbox/config.json）
       if (req.method === 'GET' && pathname === '/api/config') {
+        const { routerFile, storeSkillsDir } = getDataPaths();
         sendJson(res, 200, {
           config: getSafeConfigForClient(),
           availableClis: detectAvailableAiClis(),
+          routerFile,
+          storeSkillsDir,
+        });
+        return;
+      }
+
+      // 2b. 手动重建自动路由表与共享 Skill 软链
+      if (req.method === 'POST' && pathname === '/api/router/sync') {
+        const symlinks = syncSharedSkillSymlinks();
+        const router = syncRouterFile();
+        sendJson(res, 200, {
+          ok: true,
+          routerFile: router.routerFile,
+          toolCount: router.count,
+          symlinkCount: symlinks.length,
+        });
+        return;
+      }
+
+      // 2c. 解析与收录本机自建 Skill（读取 SKILL.md，支持软链原目录或托管进共享库）
+      if (req.method === 'GET' && pathname === '/api/local-skill') {
+        const inputPath = url.searchParams.get('path') || '';
+        const meta = inspectLocalSkill(inputPath);
+        sendJson(res, 200, meta);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tools/local') {
+        const body = await readJsonBody(req);
+        const resLocal = registerLocalSkill({
+          sourcePath: body.sourcePath,
+          storageMode: body.storageMode || 'link',
+          id: body.id,
+          name: body.name,
+          category: body.category,
+          summary: body.summary,
+          triggers: body.triggers,
+          tags: body.tags,
+          notes: body.notes,
+        });
+        sendJson(res, 201, {
+          ...resLocal.tool,
+          status: detectToolStatus(resLocal.tool),
+          router: resLocal.router,
+          symlinks: resLocal.symlinks,
         });
         return;
       }
@@ -321,6 +369,10 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
           id: String(body.id).trim().toLowerCase(),
           name: String(body.name).trim(),
           type: body.type || 'cli-tool',
+          sourceType: body.sourceType || (body.repo ? 'github' : 'custom'),
+          deliveryMode:
+            body.deliveryMode ||
+            (body.type === 'sdk-package' || body.type === 'template' ? 'project' : 'shared'),
           category: body.category || 'AI Tools',
           tags: Array.isArray(body.tags)
             ? body.tags
@@ -361,6 +413,8 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
         };
         saveTool(tool);
         syncDataReadme();
+        syncSharedSkillSymlinks();
+        syncRouterFile();
         sendJson(res, 201, { ...tool, status: detectToolStatus(tool) });
         return;
       }
