@@ -83,7 +83,10 @@ cd ai-toolbox
 chmod +x bin/toolbox.mjs && mkdir -p ~/.local/bin
 ln -sf "$(pwd)/bin/toolbox.mjs" ~/.local/bin/toolbox
 
-# 2. Launch the visual dashboard (default http://127.0.0.1:4173)
+# 2. Let local AI clients (Cursor / Codex / Claude Code, etc.) discover your toolbox automatically
+toolbox setup-ai
+
+# 3. Launch the visual dashboard (default http://127.0.0.1:4173)
 toolbox ui
 ```
 
@@ -102,6 +105,7 @@ toolbox show <tool-id>                        # Show details and install recipes
 toolbox add --from-github owner/repo [--ai]   # Register a repo (add --ai for deep parse)
 toolbox install <tool-id> [--dir <path>] [--dry-run | --ai]
 toolbox config show                           # View local config and Git sync status
+toolbox setup-ai [--dry-run]                  # Auto-register toolbox into local AI clients
 toolbox pull / toolbox sync                   # Pull or push your personal Git data repo
 toolbox ui --port 4173                        # Start Web UI and HTTP API server
 ```

@@ -83,7 +83,10 @@ cd ai-toolbox
 chmod +x bin/toolbox.mjs && mkdir -p ~/.local/bin
 ln -sf "$(pwd)/bin/toolbox.mjs" ~/.local/bin/toolbox
 
-# 2. 启动可视化面板（默认 http://127.0.0.1:4173）
+# 2. 让本机 AI（Cursor / Codex / Claude Code 等）自动认识工具箱（可选但推荐）
+toolbox setup-ai
+
+# 3. 启动可视化面板（默认 http://127.0.0.1:4173）
 toolbox ui
 ```
 
@@ -102,6 +105,7 @@ toolbox show <工具ID>                         # 查看详情与安装配方
 toolbox add --from-github owner/repo [--ai]   # 收录新工具（加 --ai 启用深度解析）
 toolbox install <工具ID> [--dir <项目>] [--dry-run | --ai]
 toolbox config show                           # 查看本机配置与同步状态
+toolbox setup-ai [--dry-run]                  # 一键让本机 AI 助手自动发现工具箱
 toolbox pull / toolbox sync                   # 拉取或推送个人 Git 数据仓
 toolbox ui --port 4173                        # 启动 Web 面板与 HTTP API
 ```

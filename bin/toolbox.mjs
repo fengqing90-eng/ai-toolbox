@@ -20,6 +20,7 @@ import {
 } from '../src/registry.mjs';
 import { resolveInstallPlan, runInstall } from '../src/installer.mjs';
 import { syncDataReadme } from '../src/docs.mjs';
+import { setupLocalAiClients } from '../src/setup-ai.mjs';
 import { startServer } from '../src/server.mjs';
 
 function parseArgs(argv) {
@@ -54,6 +55,7 @@ function printHelp() {
   toolbox install <id> [--target <recipeId>] [--dir <projectPath>] [--bot <botName>] [--dry-run] [--ai]
   toolbox add --from-github <owner/repo> [--ai] [--type <type>] [--category <cat>] [--summary <text>]
   toolbox config [show | set --git-remote <url> --ai-mode <none|cli|api> --ai-cli <codex|claude|pi> --lang <zh-CN|en> --data-dir <path>]
+  toolbox setup-ai [--dry-run] # 一键为本机 Cursor / Codex / Claude / Antigravity 挂接工具箱入口
   toolbox sync                 # 将本机数据仓同步到已配置的个人 Git 仓库
   toolbox pull                 # 从已配置的个人 Git 仓库拉取最新工具清单
   toolbox targets [--json]
@@ -113,6 +115,22 @@ async function main() {
     }
     console.error(`Unknown config subcommand: ${sub}`);
     process.exit(1);
+  }
+
+  if (cmd === 'setup-ai') {
+    const res = setupLocalAiClients({ dryRun: Boolean(flags['dry-run']) });
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    console.log(res.dryRun ? '[Dry Run] 将为以下本机 AI 客户端挂接入口：' : '已为以下本机 AI 客户端挂接「我的AI工具箱」入口：');
+    for (const item of res.results) {
+      console.log(`  - ${item.client}: ${item.target} (${item.action})`);
+    }
+    if (res.results.length === 0) {
+      console.log('  未检测到 ~/.agents / ~/.cursor / ~/.codex / ~/.gemini / ~/.claude 目录。');
+    }
+    return;
   }
 
   if (cmd === 'sync') {
