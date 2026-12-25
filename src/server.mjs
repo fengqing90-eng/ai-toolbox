@@ -291,6 +291,7 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
                 ],
           usage: Array.isArray(body.usage) ? body.usage : [],
           notes: String(body.notes || '').trim(),
+          ...(body.i18n && typeof body.i18n === 'object' ? { i18n: body.i18n } : {}),
         };
         saveTool(tool);
         syncDataReadme();

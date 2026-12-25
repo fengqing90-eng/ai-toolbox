@@ -102,11 +102,46 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
+// 按当前界面语言读取工具卡片字段（优先读取 tool.i18n[lang]，缺失时平滑回退默认字段）
+function pickToolText(tool, field) {
+  return tool?.i18n?.[state.lang]?.[field] || tool?.[field] || '';
+}
+
+function pickBizSummary(tool) {
+  return (
+    tool?.i18n?.[state.lang]?.businessIntegrationSummary ||
+    tool?.businessIntegration?.summary ||
+    ''
+  );
+}
+
+function pickTargetText(tool, target, field) {
+  return tool?.i18n?.[state.lang]?.targets?.[target.id]?.[field] || target?.[field] || '';
+}
+
+function pickUsageTitle(tool, idx, usageItem) {
+  return tool?.i18n?.[state.lang]?.usage?.[idx]?.title || usageItem?.title || '';
+}
+
+function localizeLocation(loc) {
+  const s = String(loc || '');
+  if (s === 'global' || s === '本机全局') {
+    return state.lang === 'en' ? 'Local Global' : '本机全局';
+  }
+  if (state.lang === 'en' && s.startsWith('项目:')) {
+    return `Project:${s.slice(3)}`;
+  }
+  if (state.lang === 'zh-CN' && s.startsWith('Project:')) {
+    return `项目:${s.slice(8)}`;
+  }
+  return s;
+}
+
 function summarizeInstalledLocations(tool) {
   const locs = [];
   for (const tgt of tool.status?.targets || []) {
     for (const loc of tgt.locations || []) {
-      const display = loc === 'global' ? (state.lang === 'en' ? 'Local Global' : '本机全局') : loc;
+      const display = localizeLocation(loc);
       if (!locs.includes(display)) locs.push(display);
     }
   }
@@ -168,6 +203,13 @@ function getFilteredTools() {
     if (state.typeFilter !== 'all' && tool.type !== state.typeFilter) return false;
 
     if (!q) return true;
+    const i18nChunks = Object.values(tool.i18n || {}).flatMap((block) => [
+      block.category,
+      block.summary,
+      block.projectIntegrationNote,
+      block.businessIntegrationSummary,
+      block.notes,
+    ]);
     const hay = [
       tool.id,
       tool.name,
@@ -176,6 +218,7 @@ function getFilteredTools() {
       tool.notes,
       tool.projectIntegrationNote,
       tool.businessIntegration?.summary,
+      ...i18nChunks,
       ...(tool.tags || []),
     ]
       .filter(Boolean)
@@ -228,6 +271,9 @@ function renderCards() {
           ? `<div class="install-locations">${escapeHtml(t('readyAt'))}${escapeHtml(locations.join(' · '))}</div>`
           : '';
 
+      const categoryText = pickToolText(tool, 'category');
+      const summaryText = pickToolText(tool, 'summary');
+
       return `
         <article class="tool-card">
           <div class="card-top">
@@ -236,7 +282,7 @@ function renderCards() {
               <div class="card-id">
                 <code>${escapeHtml(tool.id)}</code>
                 <span>·</span>
-                <span>${escapeHtml(tool.category)}</span>
+                <span>${escapeHtml(categoryText)}</span>
               </div>
             </div>
             <span class="badge ${isInstalled ? 'badge-installed' : 'badge-bookmarked'}">
@@ -251,7 +297,7 @@ function renderCards() {
             ${bizBadge}
           </div>
 
-          <p class="card-summary">${escapeHtml(tool.summary)}</p>
+          <p class="card-summary">${escapeHtml(summaryText)}</p>
           ${locationBanner}
           <div class="tag-list">${tags}</div>
 
@@ -305,11 +351,12 @@ function renderDetailDrawer(tool) {
     .map((tgt) => {
       const st = tool.status?.targets?.find((x) => x.targetId === tgt.id);
       const installed = Boolean(st?.installed);
-      const locs = (st?.locations || []).map((l) => (l === 'global' ? (state.lang === 'en' ? 'Global' : '本机') : l));
+      const locs = (st?.locations || []).map(localizeLocation);
       const locText = locs.length ? ` (${locs.join(', ')})` : '';
+      const tgtLabel = pickTargetText(tool, tgt, 'label');
       return `
         <div class="recipe-status-item">
-          <span>${escapeHtml(tgt.label)}</span>
+          <span>${escapeHtml(tgtLabel)}</span>
           <span class="badge ${installed ? 'badge-installed' : 'badge-bookmarked'}">
             ${escapeHtml(installed ? t('recipeInstalled') + locText : t('recipeNotInstalled'))}
           </span>
@@ -319,7 +366,7 @@ function renderDetailDrawer(tool) {
     .join('');
 
   const targetOptions = targets
-    .map((tgt) => `<option value="${escapeHtml(tgt.id)}">${escapeHtml(tgt.label)}</option>`)
+    .map((tgt) => `<option value="${escapeHtml(tgt.id)}">${escapeHtml(pickTargetText(tool, tgt, 'label'))}</option>`)
     .join('');
   const projectOptions = state.projects
     .map((p) => `<option value="${escapeHtml(p.path)}">${escapeHtml(p.name)}</option>`)
@@ -330,9 +377,9 @@ function renderDetailDrawer(tool) {
 
   const usageHtml = (tool.usage || [])
     .map(
-      (u) => `
+      (u, idx) => `
       <div style="margin-top:10px;">
-        <div style="font-size:12px;color:var(--color-muted-foreground);">${escapeHtml(u.title)}</div>
+        <div style="font-size:12px;color:var(--color-muted-foreground);">${escapeHtml(pickUsageTitle(tool, idx, u))}</div>
         <div class="code-row">
           <code>${escapeHtml(u.command)}</code>
           <button type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="${escapeHtml(u.command)}">${escapeHtml(t('btnCopy'))}</button>
@@ -342,10 +389,15 @@ function renderDetailDrawer(tool) {
     )
     .join('');
 
+  const summaryText = pickToolText(tool, 'summary');
+  const integrationText = pickToolText(tool, 'projectIntegrationNote');
+  const bizSummaryText = pickBizSummary(tool);
+  const notesText = pickToolText(tool, 'notes');
+
   document.getElementById('detailBody').innerHTML = `
     <div class="detail-section">
       <h3>${escapeHtml(t('secOverview'))}</h3>
-      <p>${escapeHtml(tool.summary)}</p>
+      <p>${escapeHtml(summaryText)}</p>
       <p style="margin-top:10px;font-size:12.5px;color:var(--color-muted-foreground);">
         ${escapeHtml(t('labelRepo'))}<a class="detail-link" href="${escapeHtml(tool.repo)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>
         ${tool.license ? ` · ${escapeHtml(t('labelLicense'))}${escapeHtml(tool.license)}` : ''}
@@ -354,10 +406,10 @@ function renderDetailDrawer(tool) {
 
     <div class="detail-section">
       <h3>${escapeHtml(t('secIntegration'))}</h3>
-      <p>${escapeHtml(tool.projectIntegrationNote || t('noNote'))}</p>
+      <p>${escapeHtml(integrationText || t('noNote'))}</p>
       ${
-        tool.businessIntegration?.summary
-          ? `<p style="margin-top:10px;"><strong>${escapeHtml(t('labelBizIntegration'))}</strong>${escapeHtml(tool.businessIntegration.summary)}</p>`
+        bizSummaryText
+          ? `<p style="margin-top:10px;"><strong>${escapeHtml(t('labelBizIntegration'))}</strong>${escapeHtml(bizSummaryText)}</p>`
           : ''
       }
     </div>
@@ -391,7 +443,7 @@ function renderDetailDrawer(tool) {
     </div>
 
     ${usageHtml ? `<div class="detail-section"><h3>${escapeHtml(t('secUsage'))}</h3>${usageHtml}</div>` : ''}
-    ${tool.notes ? `<div class="detail-section"><h3>${escapeHtml(t('secNotes'))}</h3><p>${escapeHtml(tool.notes)}</p></div>` : ''}
+    ${notesText ? `<div class="detail-section"><h3>${escapeHtml(t('secNotes'))}</h3><p>${escapeHtml(notesText)}</p></div>` : ''}
   `;
 
   const targetSel = document.getElementById('installTargetSelect');
@@ -407,7 +459,7 @@ function renderDetailDrawer(tool) {
     const selected = targets.find((x) => x.id === targetSel.value);
     projWrap.classList.toggle('hidden', selected?.scope !== 'project');
     botWrap.classList.toggle('hidden', selected?.scope !== 'bot');
-    notesHint.textContent = selected?.notes || '';
+    notesHint.textContent = selected ? pickTargetText(tool, selected, 'notes') : '';
   }
 
   targetSel.addEventListener('change', syncTargetScopeUI);
@@ -590,10 +642,13 @@ function renderParsedPreview(data) {
     return;
   }
   const typeLabel = getTypeLabel(data.type);
+  const categoryText = pickToolText(data, 'category');
+  const summaryText = pickToolText(data, 'summary');
+  const integrationText = pickToolText(data, 'projectIntegrationNote');
   const recipesHtml = (data.targets || [])
     .map(
       (item) =>
-        `<div class="parsed-recipe-item"><strong>[${escapeHtml(item.scope)}] ${escapeHtml(item.label)}</strong><br/>${escapeHtml(item.installCmd)}</div>`
+        `<div class="parsed-recipe-item"><strong>[${escapeHtml(item.scope)}] ${escapeHtml(pickTargetText(data, item, 'label'))}</strong><br/>${escapeHtml(item.installCmd)}</div>`
     )
     .join('');
 
@@ -603,7 +658,7 @@ function renderParsedPreview(data) {
         <h3 class="parsed-preview-title">${escapeHtml(data.name)} <span style="color:var(--color-muted-foreground);font-weight:400;">(${escapeHtml(data.id)})</span></h3>
         <div class="badge-row" style="margin-top:6px;">
           <span class="badge badge-type">${escapeHtml(typeLabel)}</span>
-          <span class="badge badge-bookmarked">${escapeHtml(data.category)}</span>
+          <span class="badge badge-bookmarked">${escapeHtml(categoryText)}</span>
           ${data.canEmbedInProject ? `<span class="badge badge-embed">${escapeHtml(t('badgeEmbed'))}</span>` : ''}
           ${(data.applicableTo || []).includes('business') ? `<span class="badge badge-biz">${escapeHtml(t('badgeBusiness'))}</span>` : ''}
           ${data.analyzedBy ? `<span class="badge badge-installed">AI: ${escapeHtml(data.analyzedBy)}</span>` : ''}
@@ -612,8 +667,8 @@ function renderParsedPreview(data) {
       </div>
       ${data.stars ? `<span class="badge badge-bookmarked">★ ${Number(data.stars).toLocaleString()}</span>` : ''}
     </div>
-    <p class="parsed-preview-summary">${escapeHtml(data.summary)}</p>
-    <div style="font-size:12px;color:var(--color-muted-foreground);">${escapeHtml(data.projectIntegrationNote || '')}</div>
+    <p class="parsed-preview-summary">${escapeHtml(summaryText)}</p>
+    <div style="font-size:12px;color:var(--color-muted-foreground);">${escapeHtml(integrationText)}</div>
     <div class="parsed-recipes">${recipesHtml}</div>
   `;
   parsedPreview.classList.remove('hidden');
@@ -747,6 +802,7 @@ addForm.addEventListener('submit', async (e) => {
     installCmd: fd.get('installCmd'),
     usage: parsed?.usage || [],
     notes: fd.get('notes'),
+    i18n: parsed?.i18n,
   };
 
   try {
