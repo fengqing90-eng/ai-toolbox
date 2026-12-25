@@ -750,7 +750,7 @@ body.embed-mode .main-container {
 }
 
 .dialog {
-  width: 680px;
+  width: 720px;
   max-width: 94vw;
   max-height: 92vh;
   margin: auto;
@@ -761,6 +761,20 @@ body.embed-mode .main-container {
   flex-direction: column;
   overflow: hidden;
   box-shadow: var(--shadow-lg);
+}
+
+.dialog-wide {
+  width: 780px;
+}
+
+.btn-ai {
+  background: linear-gradient(135deg, #6366f1, #0ea5e9);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.btn-ai:hover:not(:disabled) {
+  opacity: 0.92;
 }
 
 .drawer-header {

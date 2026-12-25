@@ -1,4 +1,12 @@
 #!/usr/bin/env node
+import { getSafeConfigForClient, loadConfig, saveConfig } from '../src/config.mjs';
+import {
+  getDataGitStatus,
+  initOrBindDataRepo,
+  pullDataRepo,
+  syncDataRepoToGit,
+} from '../src/git-sync.mjs';
+import { aiAnalyzeGithubTool, aiAssistInstall } from '../src/ai.mjs';
 import {
   detectToolStatus,
   discoverOrcaBots,
@@ -10,8 +18,8 @@ import {
   saveTool,
   searchTools,
 } from '../src/registry.mjs';
-import { runInstall } from '../src/installer.mjs';
-import { syncReadmeDocs } from '../src/docs.mjs';
+import { resolveInstallPlan, runInstall } from '../src/installer.mjs';
+import { syncDataReadme } from '../src/docs.mjs';
 import { startServer } from '../src/server.mjs';
 
 function parseArgs(argv) {
@@ -37,25 +45,27 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`
-AI Toolbox CLI — 个人 AI 工具与技能收纳盒
+我的AI工具箱 (My AI Toolbox) CLI
 
-用法:
-  toolbox list [--type <类型>] [--env <ade|business>] [--installed] [--json]
-  toolbox search <关键词> [--json]
-  toolbox show <工具ID> [--json]
-  toolbox install <工具ID> [--target <配方ID>] [--dir <项目路径>] [--bot <Bot名>] [--dry-run]
-  toolbox add --from-github <owner/repo> [--id <id>] [--type <类型>] [--category <分类>] [--summary <简介>] [--install-cmd <命令>]
+用法 / Usage:
+  toolbox list [--type <type>] [--env <ade|business>] [--installed] [--json]
+  toolbox search <query> [--json]
+  toolbox show <id> [--json]
+  toolbox install <id> [--target <recipeId>] [--dir <projectPath>] [--bot <botName>] [--dry-run] [--ai]
+  toolbox add --from-github <owner/repo> [--ai] [--type <type>] [--category <cat>] [--summary <text>]
+  toolbox config [show | set --git-remote <url> --ai-mode <none|cli|api> --ai-cli <codex|claude|pi> --lang <zh-CN|en> --data-dir <path>]
+  toolbox sync                 # 将本机数据仓同步到已配置的个人 Git 仓库
+  toolbox pull                 # 从已配置的个人 Git 仓库拉取最新工具清单
   toolbox targets [--json]
-  toolbox sync-docs
   toolbox ui [--port 4173] [--no-open]
 `);
 }
 
 function formatStatusBadge(status) {
-  if (!status.installed) return '[收藏待装]';
-  if (status.version) return `[已安装 ${status.version}]`;
+  if (!status.installed) return '[Bookmarked]';
+  if (status.version) return `[Installed ${status.version}]`;
   const locs = status.targets.flatMap((t) => t.locations || []);
-  return `[已安装 ${locs.join(', ') || '本机'}]`;
+  return `[Installed ${locs.join(', ') || 'local'}]`;
 }
 
 async function main() {
@@ -67,23 +77,69 @@ async function main() {
     return;
   }
 
+  if (cmd === 'config') {
+    const sub = positional[1] || 'show';
+    if (sub === 'show') {
+      console.log(JSON.stringify({ config: getSafeConfigForClient(), git: getDataGitStatus() }, null, 2));
+      return;
+    }
+    if (sub === 'set') {
+      const patch = {};
+      if (flags.lang) patch.language = flags.lang;
+      if (flags['data-dir']) patch.dataDir = flags['data-dir'];
+      if (flags['workspace-dirs']) {
+        patch.workspaceDirs = String(flags['workspace-dirs']).split(',').map((s) => s.trim()).filter(Boolean);
+      }
+      if (flags['git-remote'] || flags['git-branch'] || flags['git-sync-mode']) {
+        patch.git = {};
+        if (flags['git-remote']) patch.git.remoteUrl = flags['git-remote'];
+        if (flags['git-branch']) patch.git.branch = flags['git-branch'];
+        if (flags['git-sync-mode']) patch.git.syncMode = flags['git-sync-mode'];
+      }
+      if (flags['ai-mode'] || flags['ai-cli'] || flags['ai-base-url'] || flags['ai-model'] || flags['ai-key']) {
+        patch.ai = {};
+        if (flags['ai-mode']) patch.ai.mode = flags['ai-mode'];
+        if (flags['ai-cli']) patch.ai.cliRuntime = flags['ai-cli'];
+        if (flags['ai-base-url']) patch.ai.apiBaseUrl = flags['ai-base-url'];
+        if (flags['ai-model']) patch.ai.apiModel = flags['ai-model'];
+        if (flags['ai-key']) patch.ai.apiKey = flags['ai-key'];
+      }
+      saveConfig(patch);
+      if (flags['git-remote']) {
+        initOrBindDataRepo({ remoteUrl: flags['git-remote'], branch: flags['git-branch'] || 'main' });
+      }
+      console.log(JSON.stringify({ ok: true, config: getSafeConfigForClient(), git: getDataGitStatus() }, null, 2));
+      return;
+    }
+    console.error(`Unknown config subcommand: ${sub}`);
+    process.exit(1);
+  }
+
+  if (cmd === 'sync') {
+    syncDataReadme();
+    const res = syncDataRepoToGit();
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === 'pull') {
+    const res = pullDataRepo();
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
   if (cmd === 'list' || cmd === 'search') {
     const query = cmd === 'search' ? positional.slice(1).join(' ') : flags.q || '';
     const localState = loadLocalState();
     let tools = searchTools(loadTools(), query);
 
-    if (flags.type) {
-      tools = tools.filter((t) => t.type === flags.type);
-    }
-    if (flags.env) {
-      tools = tools.filter((t) => (t.applicableTo || []).includes(flags.env));
-    }
+    if (flags.type) tools = tools.filter((t) => t.type === flags.type);
+    if (flags.env) tools = tools.filter((t) => (t.applicableTo || []).includes(flags.env));
 
     const enriched = tools.map((t) => ({
       ...t,
       status: detectToolStatus(t, localState),
     }));
-
     const finalTools = flags.installed ? enriched.filter((t) => t.status.installed) : enriched;
 
     if (flags.json) {
@@ -92,16 +148,16 @@ async function main() {
     }
 
     if (finalTools.length === 0) {
-      console.log('未找到匹配的工具。');
+      console.log('No tools found. Use `toolbox add --from-github <owner/repo>` or `toolbox ui`.');
       return;
     }
 
     for (const t of finalTools) {
       const badge = formatStatusBadge(t.status);
-      const embedTag = t.canEmbedInProject ? '可进项目' : '开发期/外挂';
+      const embedTag = t.canEmbedInProject ? 'project-embeddable' : 'external/local';
       console.log(`${t.id}  ${badge}  (${t.type} · ${t.category} · ${embedTag})`);
       console.log(`  ${t.summary}`);
-      if (t.repo) console.log(`  仓库: ${t.repo}`);
+      if (t.repo) console.log(`  Repo: ${t.repo}`);
     }
     return;
   }
@@ -109,12 +165,12 @@ async function main() {
   if (cmd === 'show') {
     const id = positional[1];
     if (!id) {
-      console.error('请指定工具 ID，例如：toolbox show pi');
+      console.error('Please specify a tool ID, e.g. `toolbox show pi`');
       process.exit(1);
     }
     const tool = getToolById(id);
     if (!tool) {
-      console.error(`未找到工具：${id}`);
+      console.error(`Tool not found: ${id}`);
       process.exit(1);
     }
     const status = detectToolStatus(tool);
@@ -122,35 +178,17 @@ async function main() {
       console.log(JSON.stringify({ ...tool, status }, null, 2));
       return;
     }
-
     console.log(`\n=== ${tool.name} (${tool.id}) ===`);
-    console.log(`状态: ${formatStatusBadge(status)}`);
-    console.log(`类型: ${tool.type} | 分类: ${tool.category} | 许可: ${tool.license || '未知'}`);
-    console.log(`适用: ${(tool.applicableTo || []).join(', ')} | 可集成进项目: ${tool.canEmbedInProject ? '是' : '否'}`);
-    console.log(`仓库: ${tool.repo}`);
-    console.log(`简介: ${tool.summary}`);
-    if (tool.projectIntegrationNote) {
-      console.log(`项目集成说明: ${tool.projectIntegrationNote}`);
-    }
-    if (tool.businessIntegration?.summary) {
-      console.log(`业务系统接入: ${tool.businessIntegration.summary}`);
-    }
-    console.log('\n安装配方:');
+    console.log(`Status: ${formatStatusBadge(status)}`);
+    console.log(`Type: ${tool.type} | Category: ${tool.category} | License: ${tool.license || 'Unknown'}`);
+    console.log(`Repo: ${tool.repo}`);
+    console.log(`Summary: ${tool.summary}`);
+    if (tool.projectIntegrationNote) console.log(`Integration: ${tool.projectIntegrationNote}`);
+    console.log('\nInstall recipes:');
     for (const tgt of tool.targets || []) {
       const st = status.targets.find((x) => x.targetId === tgt.id);
-      const flag = st?.installed ? '已安装' : '未安装';
-      console.log(`  - [${tgt.id}] ${tgt.label} (${tgt.scope}/${tgt.env}) -> ${flag}`);
-      console.log(`    命令: ${tgt.installCmd}`);
-      if (tgt.notes) console.log(`    备注: ${tgt.notes}`);
-    }
-    if (tool.usage?.length) {
-      console.log('\n常用用法:');
-      for (const u of tool.usage) {
-        console.log(`  - ${u.title}: ${u.command}`);
-      }
-    }
-    if (tool.notes) {
-      console.log(`\n个人备注: ${tool.notes}`);
+      console.log(`  - [${tgt.id}] ${tgt.label} (${tgt.scope}/${tgt.env}) -> ${st?.installed ? 'installed' : 'not installed'}`);
+      console.log(`    ${tgt.installCmd}`);
     }
     console.log('');
     return;
@@ -159,8 +197,24 @@ async function main() {
   if (cmd === 'install') {
     const id = positional[1];
     if (!id) {
-      console.error('请指定要安装的工具 ID，例如：toolbox install pi');
+      console.error('Please specify a tool ID, e.g. `toolbox install pi`');
       process.exit(1);
+    }
+    if (flags.ai) {
+      const plan = resolveInstallPlan({
+        toolId: id,
+        targetId: flags.target,
+        projectDir: flags.dir,
+        botName: flags.bot,
+      });
+      const res = await aiAssistInstall({
+        tool: plan.tool,
+        target: plan.target,
+        targetLocation: plan.locationPath === 'global' ? '' : plan.locationPath,
+      });
+      console.log(res.output);
+      if (!res.ok) process.exit(1);
+      return;
     }
     const res = await runInstall({
       toolId: id,
@@ -175,10 +229,10 @@ async function main() {
       return;
     }
     if (!res.ok) {
-      console.error(`\n安装失败（退出码 ${res.exitCode}）`);
+      console.error(`\nInstall failed (exit code ${res.exitCode})`);
       process.exit(1);
     }
-    console.log(`\n安装完成：${id} -> ${res.locationLabel}`);
+    console.log(`\nInstalled: ${id} -> ${res.locationLabel}`);
     return;
   }
 
@@ -187,7 +241,7 @@ async function main() {
       id: flags.id || '',
       name: flags.name || '',
       type: flags.type || 'cli-tool',
-      category: flags.category || 'AI 工具',
+      category: flags.category || 'AI Tools',
       summary: flags.summary || '',
       repo: flags.repo || '',
       homepage: flags.homepage || '',
@@ -200,7 +254,14 @@ async function main() {
       usage: [],
     };
     if (flags['from-github']) {
-      const ghMeta = fetchGithubRepoMeta(flags['from-github']);
+      let ghMeta = fetchGithubRepoMeta(flags['from-github']);
+      if (flags.ai) {
+        ghMeta = await aiAnalyzeGithubTool({
+          baseMeta: ghMeta,
+          readmeSnippet: ghMeta._readmeSnippet || '',
+          lang: loadConfig().language || 'zh-CN',
+        });
+      }
       base = {
         ...ghMeta,
         id: flags.id || ghMeta.id,
@@ -215,14 +276,14 @@ async function main() {
       };
     }
     if (!base.id || !base.name) {
-      console.error('缺少 --id / --name 或 --from-github <owner/repo>');
+      console.error('Provide --from-github <owner/repo> or --id & --name');
       process.exit(1);
     }
     const targets = flags['install-cmd']
       ? [
           {
             id: 'default',
-            label: '默认安装方式',
+            label: 'Default Install',
             scope: flags.scope || 'global',
             env: 'ade',
             detectCmd: flags['detect-cmd'] || '',
@@ -231,37 +292,15 @@ async function main() {
         ]
       : base.targets?.length
         ? base.targets
-        : [
-            {
-              id: 'repo-clone',
-              label: '克隆仓库到本地参考/试用',
-              scope: 'global',
-              env: 'ade',
-              installCmd: `git clone ${base.repo}`,
-              notes: '可在卡片中补充更精确的一键安装命令。',
-            },
-          ];
-    const tool = {
-      id: base.id,
-      name: base.name,
-      type: base.type,
-      category: base.category,
-      tags: base.tags,
-      summary: base.summary || '待补充简介',
-      repo: base.repo,
-      homepage: base.homepage,
-      license: base.license,
-      addedAt: new Date().toISOString().slice(0, 10),
-      applicableTo: base.applicableTo,
-      canEmbedInProject: base.canEmbedInProject,
-      projectIntegrationNote: base.projectIntegrationNote || '按需评估是否集成到项目或本机开发环境。',
+        : [{ id: 'repo-clone', label: 'Clone Repo', scope: 'global', env: 'ade', installCmd: `git clone ${base.repo}` }];
+
+    const filePath = saveTool({
+      ...base,
       targets,
-      usage: base.usage || [],
       notes: flags.notes || '',
-    };
-    const filePath = saveTool(tool);
-    syncReadmeDocs();
-    console.log(`已自动解析并登记工具 ${tool.id} (${tool.type} · ${tool.category}) -> ${filePath}`);
+    });
+    syncDataReadme();
+    console.log(`Registered ${base.id} -> ${filePath}`);
     return;
   }
 
@@ -274,16 +313,16 @@ async function main() {
       console.log(JSON.stringify(data, null, 2));
       return;
     }
-    console.log('=== 本机 Workspace 项目 ===');
+    console.log('=== Workspace Projects ===');
     for (const p of data.projects) console.log(`  - ${p.name} (${p.path})`);
-    console.log('\n=== 本机 Orca Bots ===');
+    console.log('\n=== Orca Bots ===');
     for (const b of data.bots) console.log(`  - ${b.name} (${b.skillsDir})`);
     return;
   }
 
   if (cmd === 'sync-docs') {
-    const out = syncReadmeDocs();
-    console.log(`已同步目录文档：${out}`);
+    const out = syncDataReadme();
+    console.log(`Synced personal data README: ${out}`);
     return;
   }
 
@@ -294,7 +333,7 @@ async function main() {
     return;
   }
 
-  console.error(`未知命令：${cmd}`);
+  console.error(`Unknown command: ${cmd}`);
   printHelp();
   process.exit(1);
 }

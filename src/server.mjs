@@ -2,21 +2,32 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { exec } from 'node:child_process';
+import { getSafeConfigForClient, loadConfig, saveConfig } from './config.mjs';
+import {
+  getDataGitStatus,
+  initOrBindDataRepo,
+  pullDataRepo,
+  syncDataRepoToGit,
+} from './git-sync.mjs';
+import {
+  aiAnalyzeGithubTool,
+  aiAssistInstall,
+  detectAvailableAiClis,
+  testAiConfig,
+} from './ai.mjs';
 import {
   REPO_ROOT,
   detectToolStatus,
   discoverOrcaBots,
   discoverWorkspaceProjects,
   fetchGithubRepoMeta,
-  getGitSyncStatus,
   getToolById,
   loadLocalState,
   loadTools,
   saveTool,
-  syncRegistryToGithub,
 } from './registry.mjs';
-import { runInstall } from './installer.mjs';
-import { syncReadmeDocs } from './docs.mjs';
+import { resolveInstallPlan, runInstall } from './installer.mjs';
+import { syncDataReadme } from './docs.mjs';
 
 const UI_DIR = path.join(REPO_ROOT, 'ui');
 
@@ -43,8 +54,8 @@ function readJsonBody(req) {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 1024 * 1024) {
-        reject(new Error('请求体过大'));
+      if (raw.length > 2 * 1024 * 1024) {
+        reject(new Error('Request body too large'));
       }
     });
     req.on('end', () => {
@@ -52,7 +63,7 @@ function readJsonBody(req) {
       try {
         resolve(JSON.parse(raw));
       } catch {
-        reject(new Error('无效的 JSON 请求体'));
+        reject(new Error('Invalid JSON payload'));
       }
     });
     req.on('error', reject);
@@ -91,36 +102,75 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
     const pathname = url.pathname;
 
     try {
-      // 1. 获取全部工具 + 实时本机检测状态 + Git 同步状态
+      // 1. 获取全部工具 + 实时本机检测状态 + 个人数据仓 Git 状态 + 当前安全配置
       if (req.method === 'GET' && pathname === '/api/tools') {
+        const cfg = loadConfig();
         const localState = loadLocalState();
-        const tools = loadTools().map((tool) => ({
+        const tools = loadTools(cfg).map((tool) => ({
           ...tool,
           status: detectToolStatus(tool, localState),
         }));
         sendJson(res, 200, {
           tools,
-          projects: discoverWorkspaceProjects(),
+          projects: discoverWorkspaceProjects(cfg),
           bots: discoverOrcaBots(),
-          git: getGitSyncStatus(),
+          git: getDataGitStatus(cfg),
+          config: getSafeConfigForClient(),
           generatedAt: new Date().toISOString(),
         });
         return;
       }
 
-      // 1b. 获取/触发本机收纳盒同步到 GitHub（遵循分支保护，不直接推 main）
+      // 2. 配置管理（本机 ~/.ai-toolbox/config.json）
+      if (req.method === 'GET' && pathname === '/api/config') {
+        sendJson(res, 200, {
+          config: getSafeConfigForClient(),
+          availableClis: detectAvailableAiClis(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/config') {
+        const body = await readJsonBody(req);
+        saveConfig(body);
+        sendJson(res, 200, {
+          ok: true,
+          config: getSafeConfigForClient(),
+          git: getDataGitStatus(),
+        });
+        return;
+      }
+
+      // 3. 个人数据仓 Git 绑定、拉取、推送同步
       if (req.method === 'GET' && pathname === '/api/git-status') {
-        sendJson(res, 200, getGitSyncStatus());
+        sendJson(res, 200, getDataGitStatus());
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/git-init') {
+        const body = await readJsonBody(req);
+        const result = initOrBindDataRepo({
+          remoteUrl: body.remoteUrl,
+          branch: body.branch,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/git-pull') {
+        const result = pullDataRepo();
+        sendJson(res, 200, result);
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/git-sync') {
-        const result = syncRegistryToGithub();
+        syncDataReadme();
+        const result = syncDataRepoToGit();
         sendJson(res, result.ok ? 200 : 400, result);
         return;
       }
 
-      // 2. 获取本机可安装目标（Workspace 项目 + Orca Bots）
+      // 4. 获取本机可安装目标
       if (req.method === 'GET' && pathname === '/api/targets') {
         sendJson(res, 200, {
           projects: discoverWorkspaceProjects(),
@@ -129,38 +179,84 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
         return;
       }
 
-      // 3. 获取单个工具详情
+      // 5. 获取单个工具详情
       if (req.method === 'GET' && pathname.startsWith('/api/tools/')) {
         const id = decodeURIComponent(pathname.slice('/api/tools/'.length));
         const tool = getToolById(id);
         if (!tool) {
-          sendJson(res, 404, { error: `未找到工具：${id}` });
+          sendJson(res, 404, { error: `Tool not found: ${id}` });
           return;
         }
         sendJson(res, 200, { ...tool, status: detectToolStatus(tool) });
         return;
       }
 
-      // 4. 从 GitHub 拉取仓库信息预览（供表单自动填充）
+      // 6. GitHub 快速规则解析（零模型）
       if (req.method === 'GET' && pathname === '/api/github-meta') {
         const repo = url.searchParams.get('repo') || '';
         const meta = fetchGithubRepoMeta(repo);
-        sendJson(res, 200, meta);
+        const cleanMeta = { ...meta };
+        delete cleanMeta._readmeSnippet;
+        sendJson(res, 200, cleanMeta);
         return;
       }
 
-      // 5. 注册新工具或更新已有工具
+      // 7. AI 引擎：测试连通 / 深度解析 / AI 辅助安装与排障
+      if (req.method === 'POST' && pathname === '/api/ai/test') {
+        const result = await testAiConfig();
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/analyze') {
+        const body = await readJsonBody(req);
+        const repo = body.repo || '';
+        const lang = body.lang || loadConfig().language || 'zh-CN';
+        const baseMeta = fetchGithubRepoMeta(repo);
+        const enhanced = await aiAnalyzeGithubTool({
+          baseMeta,
+          readmeSnippet: baseMeta._readmeSnippet || '',
+          lang,
+        });
+        delete enhanced._readmeSnippet;
+        sendJson(res, 200, enhanced);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ai/install') {
+        const body = await readJsonBody(req);
+        const plan = resolveInstallPlan({
+          toolId: body.toolId,
+          targetId: body.targetId,
+          projectDir: body.projectDir,
+          botName: body.botName,
+        });
+        const result = await aiAssistInstall({
+          tool: plan.tool,
+          target: plan.target,
+          targetLocation: plan.locationPath === 'global' ? '' : plan.locationPath,
+          errorContext: body.errorContext || '',
+          lang: body.lang || loadConfig().language || 'zh-CN',
+        });
+        sendJson(res, result.ok ? 200 : 500, {
+          ...result,
+          status: detectToolStatus(plan.tool),
+        });
+        return;
+      }
+
+      // 8. 注册或更新工具到本机个人数据目录
       if (req.method === 'POST' && pathname === '/api/tools') {
         const body = await readJsonBody(req);
         if (!body.id || !body.name || !body.summary) {
-          sendJson(res, 400, { error: '请填写完整的工具 ID、名称和一句话定位' });
+          sendJson(res, 400, { error: 'Tool id, name and summary are required.' });
           return;
         }
         const tool = {
           id: String(body.id).trim().toLowerCase(),
           name: String(body.name).trim(),
           type: body.type || 'cli-tool',
-          category: body.category || 'AI 工具',
+          category: body.category || 'AI Tools',
           tags: Array.isArray(body.tags)
             ? body.tags
             : String(body.tags || '')
@@ -185,7 +281,7 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
               : [
                   {
                     id: 'default',
-                    label: body.targetLabel || '默认安装方式',
+                    label: body.targetLabel || 'Default Install',
                     scope: body.targetScope || 'global',
                     env: body.targetEnv || 'ade',
                     detectCmd: String(body.detectCmd || '').trim() || undefined,
@@ -197,12 +293,12 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
           notes: String(body.notes || '').trim(),
         };
         saveTool(tool);
-        syncReadmeDocs();
+        syncDataReadme();
         sendJson(res, 201, { ...tool, status: detectToolStatus(tool) });
         return;
       }
 
-      // 6. 执行一键安装或 Dry Run 预演
+      // 9. 标准一键安装或 Dry Run 预演
       if (req.method === 'POST' && pathname === '/api/install') {
         const body = await readJsonBody(req);
         const result = await runInstall({
@@ -216,7 +312,6 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
         return;
       }
 
-      // 静态资源
       if (req.method === 'GET') {
         serveStatic(res, pathname);
         return;
@@ -224,19 +319,15 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
 
       sendJson(res, 404, { error: 'Not Found' });
     } catch (err) {
-      sendJson(res, 400, { error: err.message || '请求处理失败' });
+      sendJson(res, 400, { error: err.message || 'Request failed' });
     }
   });
 
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => {
       const url = `http://127.0.0.1:${port}`;
-      console.log(`AI Toolbox 可视化面板已启动：${url}`);
-      console.log(`业务系统嵌入模式：${url}/?embed=1`);
-      console.log('按 Ctrl+C 停止服务。');
-      if (openBrowser && process.platform === 'darwin') {
-        exec(`open "${url}"`);
-      }
+      console.log(`我的AI工具箱 (My AI Toolbox) 已启动：${url}`);
+      console.log(`Embed Mode: ${url}/?embed=1&lang=zh-CN`);
       resolve(server);
     });
   });

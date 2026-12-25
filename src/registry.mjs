@@ -3,43 +3,25 @@ import path from 'node:path';
 import os from 'node:os';
 import { execSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { getDataPaths, loadConfig } from './config.mjs';
+import { buildShellEnv } from './shell.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 仓库根目录与核心路径定义
+// 程序仓库根目录（仅用于加载静态 UI 资源与通用示例，不存放任何个人数据）
 export const REPO_ROOT = path.resolve(__dirname, '..');
-export const TOOLS_DIR = path.join(REPO_ROOT, 'registry', 'tools');
-export const STATE_FILE = path.join(REPO_ROOT, 'registry', 'state.json');
-
-// 确保常见本机工具目录（Homebrew、~/.local/bin、nvm/npm）都在 PATH 中
-export function buildShellEnv(extra = {}) {
-  const home = os.homedir();
-  const extraPaths = [
-    path.join(home, '.local', 'bin'),
-    '/opt/homebrew/bin',
-    '/opt/homebrew/sbin',
-    '/usr/local/bin',
-    path.join(home, '.npm-global', 'bin'),
-  ];
-  const currentPath = process.env.PATH || '';
-  const mergedPath = [...new Set([...extraPaths, ...currentPath.split(':').filter(Boolean)])].join(':');
-  return {
-    ...process.env,
-    PATH: mergedPath,
-    ...extra,
-  };
-}
 
 /**
- * 读取本机安装记录（仅保存在当前机器，不提交 Git）
+ * 读取本机安装记录（存于 ~/.ai-toolbox/state.json，不进 Git）
  */
 export function loadLocalState() {
+  const { stateFile } = getDataPaths();
   try {
-    if (!fs.existsSync(STATE_FILE)) {
+    if (!fs.existsSync(stateFile)) {
       return { installs: [] };
     }
-    const raw = fs.readFileSync(STATE_FILE, 'utf8');
+    const raw = fs.readFileSync(stateFile, 'utf8');
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed.installs) ? parsed : { installs: [] };
   } catch {
@@ -51,21 +33,23 @@ export function loadLocalState() {
  * 写入本机安装记录
  */
 export function saveLocalState(state) {
-  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  const { stateFile } = getDataPaths();
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n', 'utf8');
 }
 
 /**
- * 加载所有已注册工具清单
+ * 从当前配置的数据目录加载所有已注册工具清单
  */
-export function loadTools() {
-  if (!fs.existsSync(TOOLS_DIR)) return [];
+export function loadTools(cfg = loadConfig()) {
+  const { toolsDir } = getDataPaths(cfg);
+  if (!fs.existsSync(toolsDir)) return [];
   const files = fs
-    .readdirSync(TOOLS_DIR)
+    .readdirSync(toolsDir)
     .filter((f) => f.endsWith('.json'))
     .sort();
   return files.map((file) => {
-    const fullPath = path.join(TOOLS_DIR, file);
+    const fullPath = path.join(toolsDir, file);
     const data = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
     return {
       ...data,
@@ -77,26 +61,31 @@ export function loadTools() {
 /**
  * 按 id 获取单个工具清单
  */
-export function getToolById(id) {
-  const tools = loadTools();
+export function getToolById(id, cfg = loadConfig()) {
+  const tools = loadTools(cfg);
   return tools.find((t) => t.id === id) || null;
 }
 
 /**
- * 保存或更新一个工具清单
+ * 保存或更新工具清单到本机个人数据目录
  */
-export function saveTool(tool) {
+export function saveTool(tool, cfg = loadConfig()) {
   if (!tool.id || !/^[a-z0-9-]+$/.test(tool.id)) {
     throw new Error('工具 id 必填，且只能包含小写字母、数字和连字符 (-)');
   }
+  const { toolsDir } = getDataPaths(cfg);
   const clean = { ...tool };
   delete clean._file;
   delete clean.status;
+  delete clean.rootFiles;
+  delete clean.alreadyRegistered;
+  delete clean.analyzedBy;
+  delete clean._readmeSnippet;
   if (!clean.addedAt) {
     clean.addedAt = new Date().toISOString().slice(0, 10);
   }
-  fs.mkdirSync(TOOLS_DIR, { recursive: true });
-  const filePath = path.join(TOOLS_DIR, `${clean.id}.json`);
+  fs.mkdirSync(toolsDir, { recursive: true });
+  const filePath = path.join(toolsDir, `${clean.id}.json`);
   fs.writeFileSync(filePath, JSON.stringify(clean, null, 2) + '\n', 'utf8');
   return filePath;
 }
@@ -154,10 +143,9 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
         env: target.env,
         installed,
         version,
-        locations: installed ? ['本机全局'] : [],
+        locations: installed ? ['global'] : [],
       });
     } else if (target.scope === 'project' || target.scope === 'bot') {
-      // 检查本机已记录的安装位置是否仍然存在
       const matchedRecords = toolRecords.filter((r) => r.targetId === target.id);
       const validLocations = [];
       for (const rec of matchedRecords) {
@@ -170,7 +158,6 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
           validLocations.push(rec.locationLabel || rec.locationPath);
         }
       }
-      // 对于 bot 技能，自动扫描 ~/.orca/bots/*/skills 下是否已实际存在
       if (target.scope === 'bot' && target.detectPath) {
         const bots = discoverOrcaBots();
         for (const bot of bots) {
@@ -206,33 +193,39 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
 }
 
 /**
- * 发现本机 Workspace 下的项目目录（供一键安装到项目时选择）
+ * 发现用户配置的工作区目录中的项目（通用逻辑，不再写死任何个人目录）
  */
-export function discoverWorkspaceProjects() {
-  const workspaceDir = process.env.AI_TOOLBOX_WORKSPACE_DIR || path.join(os.homedir(), 'Workspace');
-  if (!fs.existsSync(workspaceDir)) return [];
-  const entries = fs.readdirSync(workspaceDir, { withFileTypes: true });
+export function discoverWorkspaceProjects(cfg = loadConfig()) {
+  const dirs = cfg.workspaceDirs || [];
   const projects = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const fullPath = path.join(workspaceDir, entry.name);
-    const hasGit = fs.existsSync(path.join(fullPath, '.git'));
-    const hasPkg = fs.existsSync(path.join(fullPath, 'package.json'));
-    const hasPy = fs.existsSync(path.join(fullPath, 'pyproject.toml'));
-    const hasAgents = fs.existsSync(path.join(fullPath, 'AGENTS.md'));
-    if (hasGit || hasPkg || hasPy || hasAgents) {
-      projects.push({
-        name: entry.name,
-        path: fullPath,
-        isGit: hasGit,
-      });
+  const seen = new Set();
+
+  for (const workspaceDir of dirs) {
+    if (!fs.existsSync(workspaceDir)) continue;
+    const entries = fs.readdirSync(workspaceDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const fullPath = path.join(workspaceDir, entry.name);
+      if (seen.has(fullPath)) continue;
+      const hasGit = fs.existsSync(path.join(fullPath, '.git'));
+      const hasPkg = fs.existsSync(path.join(fullPath, 'package.json'));
+      const hasPy = fs.existsSync(path.join(fullPath, 'pyproject.toml'));
+      const hasAgents = fs.existsSync(path.join(fullPath, 'AGENTS.md'));
+      if (hasGit || hasPkg || hasPy || hasAgents) {
+        seen.add(fullPath);
+        projects.push({
+          name: entry.name,
+          path: fullPath,
+          isGit: hasGit,
+        });
+      }
     }
   }
   return projects.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
- * 发现本机 Orca Bots（供一键安装 Skill 给指定 Bot 时选择）
+ * 自动发现本机 Orca Bots（如用户未安装 Orca 则自然返回空数组）
  */
 export function discoverOrcaBots() {
   const botsRoot = path.join(os.homedir(), '.orca', 'bots');
@@ -251,7 +244,7 @@ export function discoverOrcaBots() {
         displayName = meta.name || meta.displayName || entry.name;
         roleSummary = meta.purpose || meta.description || '';
       } catch {
-        // 忽略损坏的 bot.json，退回目录名
+        // 忽略损坏的 bot.json
       }
     }
     bots.push({
@@ -271,8 +264,8 @@ export function discoverOrcaBots() {
 function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
   const recipes = [];
   const seenCmds = new Set();
+  const usedIds = new Set();
 
-  // 提取 Markdown 中的代码块行
   const codeBlockRegex = /```(?:bash|sh|shell|zsh|console|)?\n([\s\S]*?)```/gi;
   const candidateLines = [];
   let match;
@@ -290,12 +283,10 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
     }
   }
 
-  const usedIds = new Set();
   const pushRecipe = (recipe) => {
     const norm = recipe.installCmd.trim();
     if (!norm || seenCmds.has(norm)) return;
     seenCmds.add(norm);
-    // 确保同一工具内配方 ID 唯一
     let id = recipe.id;
     let suffix = 2;
     while (usedIds.has(id)) {
@@ -306,137 +297,114 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
   };
 
   for (const line of candidateLines) {
-    // 1. npx skills add <repo>
     if (/^npx\s+(-y\s+)?skills\s+add\s+/i.test(line)) {
       pushRecipe({
         id: 'project-skill',
-        label: '安装配套 AI Skill 到项目',
+        label: 'Install AI Skill into Project',
         scope: 'project',
         env: 'both',
         installCmd: `cd {{TARGET_DIR}} && ${line.replace(/^npx\s+(?!-y)/i, 'npx -y ')}`,
-        notes: '自动从仓库 README 识别的 Skill 安装命令。',
       });
       continue;
     }
-
-    // 2. uv tool install <pkg>
     const uvMatch = line.match(/^uv\s+tool\s+install\s+["']?([a-zA-Z0-9._-]+)(?:\[[^\]]+\])?["']?/);
     if (uvMatch) {
       const bin = uvMatch[1];
       pushRecipe({
         id: 'local-uv',
-        label: `本机全局 CLI（uv 安装 ${bin}）`,
+        label: `Global CLI via uv (${bin})`,
         scope: 'global',
         env: 'ade',
         detectCmd: `command -v ${bin} >/dev/null 2>&1`,
         versionCmd: `${bin} --version`,
         installCmd: line,
-        notes: '自动从仓库 README 识别的 uv 全局工具安装命令。',
       });
       continue;
     }
-
-    // 3. npm/pnpm/bun 全局安装
     const npmGlobal = line.match(/^(?:npm\s+(?:install|i)\s+-g|pnpm\s+add\s+-g|bun\s+add\s+-g)\s+(?:--[a-z-]+\s+)*([@a-zA-Z0-9._/-]+)/);
     if (npmGlobal) {
       const pkg = npmGlobal[1];
       const guessBin = pkg.includes('/') ? pkg.split('/').pop() : pkg;
       pushRecipe({
         id: 'local-npm',
-        label: `本机全局 CLI（npm 安装 ${pkg}）`,
+        label: `Global CLI via npm (${pkg})`,
         scope: 'global',
         env: 'ade',
         detectCmd: `command -v ${guessBin} >/dev/null 2>&1`,
         installCmd: line,
-        notes: '自动从仓库 README 识别的 npm 全局安装命令。',
       });
       continue;
     }
-
-    // 4. Homebrew 安装
     const brewMatch = line.match(/^brew\s+install\s+(?:--cask\s+)?([a-zA-Z0-9._/-]+)/);
     if (brewMatch) {
       const formula = brewMatch[1].split('/').pop();
       pushRecipe({
         id: 'local-brew',
-        label: `本机安装（Homebrew ${formula}）`,
+        label: `Install via Homebrew (${formula})`,
         scope: 'global',
         env: 'ade',
         detectCmd: `command -v ${formula} >/dev/null 2>&1`,
         installCmd: line,
-        notes: '自动从仓库 README 识别的 Homebrew 安装命令。',
       });
       continue;
     }
-
-    // 5. 官方一键安装脚本 curl ... | sh
     if (/^curl\s+[^|]+\|\s*(?:sh|bash)/i.test(line)) {
       pushRecipe({
         id: 'local-script',
-        label: '本机安装（官方安装脚本）',
+        label: 'Install via Official Script',
         scope: 'global',
         env: 'ade',
         detectCmd: `command -v ${slugId} >/dev/null 2>&1`,
         installCmd: line,
         requiresConfirm: true,
-        notes: '自动从仓库 README 识别的官方脚本安装方式，执行前可先预览。',
       });
       continue;
     }
-
-    // 6. 项目级 npm / pip 依赖安装
     const npmProj = line.match(/^npm\s+(?:install|i)\s+(?!-g\b)([@a-zA-Z0-9._/-]+)/);
     if (npmProj && !line.includes(' -g')) {
       const pkg = npmProj[1];
       pushRecipe({
         id: 'project-npm',
-        label: `安装为业务项目依赖（${pkg}）`,
+        label: `Install into Project (${pkg})`,
         scope: 'project',
         env: 'business',
         detectPath: `node_modules/${pkg}/package.json`,
         installCmd: `cd {{TARGET_DIR}} && ${line}`,
-        notes: '自动从仓库 README 识别的项目依赖安装命令。',
       });
       continue;
     }
-
     const pipMatch = line.match(/^(?:pip3?|pipx)\s+install\s+["']?([a-zA-Z0-9._-]+)["']?/);
-    if (pipMatch && !recipes.some((r) => r.id === 'local-uv')) {
+    if (pipMatch && !recipes.some((r) => r.id.startsWith('local-uv'))) {
       const pkg = pipMatch[1];
       pushRecipe({
         id: 'local-pip',
-        label: `Python 安装（${pkg}）`,
+        label: `Install via pip (${pkg})`,
         scope: 'global',
         env: 'ade',
         detectCmd: `command -v ${pkg} >/dev/null 2>&1`,
         installCmd: line,
-        notes: '自动从仓库 README 识别的 Python 安装命令。',
       });
     }
   }
 
-  // 如果识别为 Skill 但未抽到标准安装命令，提供 gh skill 安装配方
   if (inferredType === 'skill' && recipes.length === 0 && repoUrl) {
     const ownerRepo = repoUrl.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
     pushRecipe({
       id: 'project-skill',
-      label: '安装 Skill 到目标项目',
+      label: 'Install Skill into Project',
       scope: 'project',
       env: 'both',
       installCmd: `cd {{TARGET_DIR}} && npx -y skills add ${ownerRepo}`,
-      notes: '默认使用通用 Agent Skill 安装器装入项目。',
     });
   }
 
-  // 保底配方：克隆仓库参考
   if (recipes.length === 0 && repoUrl) {
     pushRecipe({
       id: 'repo-clone',
-      label: '克隆仓库到本地试用/参考',
+      label: 'Clone Repository Locally',
       scope: 'global',
       env: 'ade',
       installCmd: `git clone ${repoUrl}`,
-      notes: 'README 中未检测到标准包管理器安装命令，可先克隆试用或后续微调配方。',
     });
   }
 
@@ -444,8 +412,7 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
 }
 
 /**
- * 通过本机 gh CLI 自动读取 GitHub 仓库元信息、文件结构与 README，
- * 反向推断工具类型、分类、项目集成能力和一键安装配方。
+ * 通过本机 gh CLI 规则解析 GitHub 仓库（零模型、免费秒出）
  */
 export function fetchGithubRepoMeta(repoSlug) {
   const cleaned = repoSlug
@@ -455,7 +422,7 @@ export function fetchGithubRepoMeta(repoSlug) {
     .replace(/\/+$/, '');
   const parts = cleaned.split('/');
   if (parts.length < 2) {
-    throw new Error('请输入有效的 GitHub 仓库，例如 owner/repo 或完整 GitHub 链接');
+    throw new Error('请输入有效的 GitHub 仓库（owner/repo 或完整链接） / Please enter a valid GitHub repo (owner/repo or URL).');
   }
   const ownerRepo = `${parts[0]}/${parts[1]}`;
   const env = buildShellEnv();
@@ -473,7 +440,6 @@ export function fetchGithubRepoMeta(repoSlug) {
   );
   const data = JSON.parse(raw);
 
-  // 读取根目录文件名（用于辅助判断类型）
   let rootFiles = [];
   try {
     const filesRaw = execFileSync('gh', ['api', `repos/${ownerRepo}/contents`, '--jq', '.[].name'], {
@@ -486,7 +452,6 @@ export function fetchGithubRepoMeta(repoSlug) {
     rootFiles = [];
   }
 
-  // 读取 README 原文（用于自动提取安装命令和判断适用范围）
   let readme = '';
   try {
     const b64 = execFileSync('gh', ['api', `repos/${ownerRepo}/readme`, '--jq', '.content'], {
@@ -508,7 +473,6 @@ export function fetchGithubRepoMeta(repoSlug) {
     : [];
   const lowerAll = `${data.name || ''} ${data.description || ''} ${tags.join(' ')} ${rootFiles.join(' ')} ${readme.slice(0, 4000)}`.toLowerCase();
 
-  // 1. 推断工具类型（优先结合仓库名、根目录特征与主入口判断）
   const hasAppManifest =
     rootFiles.includes('pyproject.toml') ||
     rootFiles.includes('Cargo.toml') ||
@@ -539,46 +503,42 @@ export function fetchGithubRepoMeta(repoSlug) {
     type = 'sdk-package';
   }
 
-  // 2. 推断中文分类（使用词边界避免误命中如 build 里的 ui）
   const metaText = `${data.name || ''} ${data.description || ''} ${tags.join(' ')}`.toLowerCase();
-  let category = 'AI 工具';
+  let category = 'AI Tools';
   if (/\b(reverse|scrape|scraping|crawler|har|api client)\b/.test(metaText)) {
-    category = '逆向与数据采集';
+    category = 'API & Data Extraction';
   } else if (/\b(ui|ux|design system|tailwind|frontend|figma)\b/.test(metaText)) {
-    category = '前端与 UI/UX 设计';
+    category = 'UI/UX & Frontend';
   } else if (type === 'sandbox-agent' || /\b(computer-use|browser automation|playwright)\b/.test(metaText)) {
-    category = '隔离沙箱与自动化';
+    category = 'Sandbox & Automation';
   } else if (type === 'mcp') {
-    category = 'MCP 服务扩展';
+    category = 'MCP Servers';
   } else if (/\b(coding agent|agent harness|llm|copilot|cursor|codex)\b/.test(metaText)) {
-    category = 'AI 编程代理与运行时';
+    category = 'AI Coding Agents';
   } else if (type === 'sdk-package') {
-    category = '开发 SDK 与组件库';
+    category = 'SDK & Libraries';
   }
 
-  // 3. 提取安装配方
   const repoUrl = data.url || `https://github.com/${ownerRepo}`;
   const targets = extractInstallRecipes(readme, { repoUrl, slugId, inferredType: type });
 
-  // 4. 推断适用范围与项目集成能力
   const hasProjectTarget = targets.some((t) => t.scope === 'project');
   const canEmbedInProject =
     type === 'skill' || type === 'sdk-package' || type === 'template' || hasProjectTarget;
   const applicableTo = ['ade'];
-  if (canEmbedInProject || type === 'sandbox-agent' || type === 'mcp' || /(sdk|api|server|automation)/.test(lowerAll)) {
+  if (canEmbedInProject || type === 'sandbox-agent' || type === 'mcp' || /\b(sdk|api|server|automation)\b/.test(lowerAll)) {
     applicableTo.push('business');
   }
 
   const projectIntegrationNote = canEmbedInProject
-    ? `可直接集成到指定业务项目或开发环境（检测到 ${targets.length} 个可用安装配方）。`
-    : '主要作为本机独立工具或外挂能力运行，通常在开发/测试阶段辅助业务系统使用。';
+    ? `Can be integrated into target projects or IDE/ADE (${targets.length} install recipe(s) detected).`
+    : 'Runs primarily as a standalone local tool or external automation runner alongside your projects.';
 
-  // 5. 提取常用命令（取首个 CLI 安装命名的版本或帮助命令作为示例）
   const usage = [];
   if (targets[0]?.detectCmd) {
     const binMatch = targets[0].detectCmd.match(/command -v\s+([a-zA-Z0-9._-]+)/);
     if (binMatch) {
-      usage.push({ title: '查看帮助与可用命令', command: `${binMatch[1]} --help` });
+      usage.push({ title: 'Show CLI help', command: `${binMatch[1]} --help` });
     }
   }
 
@@ -588,7 +548,7 @@ export function fetchGithubRepoMeta(repoSlug) {
     nameWithOwner: data.nameWithOwner || ownerRepo,
     type,
     category,
-    summary: data.description || `${ownerRepo} 开源项目`,
+    summary: data.description || `${ownerRepo}`,
     repo: repoUrl,
     homepage: data.homepageUrl || '',
     stars: data.stargazerCount || 0,
@@ -602,131 +562,7 @@ export function fetchGithubRepoMeta(repoSlug) {
     usage,
     rootFiles: rootFiles.slice(0, 12),
     alreadyRegistered: Boolean(getToolById(slugId)),
-  };
-}
-
-/**
- * 检查当前收纳盒仓库的 Git 同步状态（判断本机是否有尚未推送到 GitHub 的改动）
- */
-export function getGitSyncStatus() {
-  const env = buildShellEnv();
-  const branch = execFileSync('git', ['branch', '--show-current'], {
-    cwd: REPO_ROOT,
-    env,
-    encoding: 'utf8',
-  }).trim();
-  const porcelain = execFileSync('git', ['status', '--porcelain'], {
-    cwd: REPO_ROOT,
-    env,
-    encoding: 'utf8',
-  }).trim();
-  const changedFiles = porcelain
-    ? porcelain
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)
-    : [];
-  return {
-    branch,
-    dirty: changedFiles.length > 0,
-    changedCount: changedFiles.length,
-    changedFiles,
-  };
-}
-
-/**
- * 按分支保护规则安全同步本机新增/修改的工具清单到 GitHub：
- * 绝不直接提交或推送 main/test，自动切出同步分支提交、推送并创建 PR。
- */
-export function syncRegistryToGithub() {
-  const env = buildShellEnv();
-  const status = getGitSyncStatus();
-  if (!status.dirty) {
-    return {
-      ok: true,
-      synced: false,
-      message: '本机与 GitHub 已是最新状态，没有需要同步的工具变更。',
-      branch: status.branch,
-    };
-  }
-
-  let targetBranch = status.branch;
-  // 遵循分支保护：若当前位于 main 或 test，自动从 origin/main 切出新同步分支（保留当前工作区改动）
-  if (targetBranch === 'main' || targetBranch === 'test' || !targetBranch) {
-    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-    targetBranch = `fengqing/sync-tools-${stamp}`;
-    execFileSync('git', ['fetch', 'origin', 'main'], { cwd: REPO_ROOT, env, encoding: 'utf8' });
-    execFileSync('git', ['checkout', '-b', targetBranch], { cwd: REPO_ROOT, env, encoding: 'utf8' });
-  }
-
-  execFileSync('git', ['add', 'registry/tools', 'README.md'], { cwd: REPO_ROOT, env, encoding: 'utf8' });
-  const staged = execFileSync('git', ['diff', '--cached', '--name-only'], {
-    cwd: REPO_ROOT,
-    env,
-    encoding: 'utf8',
-  }).trim();
-  if (!staged) {
-    return {
-      ok: false,
-      synced: false,
-      message: '未检测到 registry/tools 或 README.md 的变更（其他代码文件请手动提交）。',
-      branch: targetBranch,
-    };
-  }
-
-  execFileSync('git', ['commit', '-m', 'chore: 同步本机收纳盒新增或更新的工具清单'], {
-    cwd: REPO_ROOT,
-    env,
-    encoding: 'utf8',
-  });
-  execFileSync('git', ['push', '-u', 'origin', targetBranch], {
-    cwd: REPO_ROOT,
-    env,
-    encoding: 'utf8',
-    timeout: 20000,
-  });
-
-  // 尝试创建 PR（若该分支已有 PR 则返回现有 PR 链接）
-  let prUrl = '';
-  try {
-    prUrl = execFileSync(
-      'gh',
-      [
-        'pr',
-        'create',
-        '--base',
-        'main',
-        '--head',
-        targetBranch,
-        '--title',
-        'chore: 同步收纳盒工具清单',
-        '--body',
-        `由 AI Toolbox Web 面板自动同步本机登记变更：\n\n\`\`\`\n${staged}\n\`\`\``,
-      ],
-      { cwd: REPO_ROOT, env, encoding: 'utf8', timeout: 15000 }
-    ).trim();
-  } catch {
-    try {
-      prUrl = execFileSync('gh', ['pr', 'view', targetBranch, '--json', 'url', '--jq', '.url'], {
-        cwd: REPO_ROOT,
-        env,
-        encoding: 'utf8',
-        timeout: 10000,
-      }).trim();
-    } catch {
-      prUrl = '';
-    }
-  }
-
-  return {
-    ok: true,
-    synced: true,
-    branch: targetBranch,
-    prUrl,
-    files: staged.split('\n'),
-    message: prUrl
-      ? `已推送到分支 ${targetBranch} 并创建 PR`
-      : `已推送到分支 ${targetBranch}`,
+    _readmeSnippet: readme.slice(0, 6000),
   };
 }
 

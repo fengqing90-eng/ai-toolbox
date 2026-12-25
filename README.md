@@ -1,73 +1,68 @@
-# AI Toolbox — 个人 AI 工具与技能收纳盒
+# 我的AI工具箱 · My AI Toolbox
 
-统一管理日常发现、收藏与安装的 AI 工具、Skill、CLI 程序、沙箱 Agent 与业务集成包。  
-支持 **命令行（CLI）**、**可视化 Web 面板**、**可嵌入业务系统的 HTTP API / Embed 模式**，以及 **AI / Orca Bot 自动检索与一键安装**。
+> 通用、零外部依赖的 AI 工具、Skill、CLI 与沙箱 Agent 注册中心。  
+> **程序与个人数据彻底解耦** · **内置中英文切换（zh-CN / EN）** · **规则快解析 + 可配置 AI 引擎辅助安装** · **自定义个人 Git 仓库同步**
 
-## 已收录工具总览（共 4 项）
+---
 
-| ID | 名称 | 类型 | 分类 | 适用场景 | 集成到项目 | 一句话定位 |
-|---|---|---|---|---|---|---|
-| `noca` | [NOCA (NVIDIA Open Computer Agent)](https://github.com/NVIDIA/NOCA) | 隔离沙箱 Agent | 隔离沙箱与电脑操作 Agent | IDE / ADE / 业务系统 | 开发期/外挂 | NVIDIA 开源的电脑操作 Agent 与 CLI，在 OpenShell 隔离沙箱 + 独立虚拟机环境中安全操作桌面、浏览器和终端。 |
-| `pi` | [Pi Coding Agent](https://github.com/earendil-works/pi) | 本机 CLI / 程序 | AI 编程代理与运行时 | IDE / ADE / 业务系统 | 支持 | 极简、高可扩展的终端 AI 编程代理与 Agent 工具包，默认只带读写编辑和命令执行，可按需挂载扩展与嵌入 SDK。 |
-| `reverse-api-engineer` | [Reverse API Engineer (RAE)](https://github.com/kalil0321/reverse-api-engineer) | 本机 CLI / 程序 | 逆向与数据采集 | IDE / ADE / 业务系统 | 开发期/外挂 | 抓包并逆向分析任意网站实际调用的 API，由 AI 自动生成带类型的多语言客户端代码。 |
-| `ui-ux-pro-max-skill` | [UI UX Pro Max Skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | Skill 技能 | 前端与 UI/UX 设计 | IDE / ADE / 业务系统 | 支持 | 内置 80+ 视觉风格、194 条设计推理规则与多框架规范的 UI/UX 设计智能技能包，帮助 AI 生成专业级界面。 |
+## 核心特性 / Features
 
-## 快速使用
+1. **程序与个人数据完全解耦（Clean Separation of App & Data）**
+   - 本仓库只包含通用程序，不含任何个人路径、个人备注或私有密钥。
+   - 每个用户的本机配置保存在 `~/.ai-toolbox/config.json`，个人工具卡片默认保存在 `~/.ai-toolbox/data/tools/*.json`，并可在设置中绑定自己的私有 Git 仓库（GitHub / GitLab / 内网 Git）随时拉取（Pull）与推送同步（Push / PR 模式）。
+2. **双轨解析 & AI 辅助安装（Rule Script + Configurable AI Engine）**
+   - **默认零配置**：通过 `gh` + Node 规则脚本秒级解析 GitHub 仓库元数据与 README 安装命令（不调用模型、零费用）。
+   - **可配置 AI 引擎**：在设置中可选接本机已登录 AI CLI（如 `codex` / `claude` / `pi` / 自定义 CLI）或 OpenAI 兼容 API，用于**深度解析生成精准卡片**以及**安装报错/复杂项目时让 AI 直接接手安装与排障**。
+3. **三端复用（CLI + 可视化 Web 面板 + 业务系统嵌入）**
+   - 终端与 AI 代理使用全局 CLI：`toolbox list / search / show / install / add / config / sync / pull / ui`
+   - 浏览器打开可视化面板：`http://127.0.0.1:4173`（支持中英文切换、OLED 深色/浅色主题）
+   - 嵌入任意业务系统 iframe：`http://127.0.0.1:4173/?embed=1&lang=zh-CN`（或 `lang=en&theme=light`），并提供 `/api/tools`、`/api/install`、`/api/ai/*`、`/api/git-*` REST 接口。
 
-### 1. 命令行检索与一键安装
+---
 
-```bash
-# 查看所有工具及本机实时安装状态
-toolbox list
-
-# 按关键字搜索（支持 --json 给 AI 读取）
-toolbox search 抓包
-toolbox search ui --json
-
-# 查看单个工具详情、用法与所有安装配方
-toolbox show ui-ux-pro-max-skill
-
-# 一键安装（支持 --dry-run 先预览命令）
-toolbox install pi --target local-cli --dry-run
-toolbox install ui-ux-pro-max-skill --target bot-skill --bot Designer
-toolbox install ui-ux-pro-max-skill --target project-universal --dir /path/to/project
-
-# 从 GitHub 仓库一键收录新工具
-toolbox add --from-github owner/repo --type cli-tool --category "效率工具"
-```
-
-### 2. 启动可视化面板（支持独立打开或嵌入业务系统）
+## 快速开始 / Quick Start
 
 ```bash
-# 启动本地可视化面板（默认 http://127.0.0.1:4173）
+# 1. 克隆本通用程序仓并软链全局命令
+git clone <your-repo-url> ai-toolbox
+chmod +x ai-toolbox/bin/toolbox.mjs
+ln -sf "$(pwd)/ai-toolbox/bin/toolbox.mjs" ~/.local/bin/toolbox
+
+# 2. 启动可视化面板（默认 http://127.0.0.1:4173）
 toolbox ui
 
-# 嵌入业务系统 iframe 模式（自动隐藏外框导航）
-# http://127.0.0.1:4173/?embed=1
+# 3. 在面板右上角「设置」中配置：
+#    - 个人 Git 数据仓地址（可选，用于跨电脑同步你的工具清单）
+#    - AI 引擎（可选：本机 Codex/Claude CLI 或 OpenAI 兼容 API）
 ```
 
-### 3. 供业务系统或 IDE/ADE 调用的 HTTP API
+## 常用 CLI 命令
 
-启动 `toolbox ui` 后自动暴露以下本地接口：
-- `GET /api/tools`：返回所有工具清单 + 本机实时安装状态
-- `GET /api/targets`：返回本机可安装的 Workspace 项目列表与 Orca Bot 列表
-- `POST /api/tools`：新增或更新工具登记（支持传 `githubRepo` 自动拉取仓库元信息）
-- `POST /api/install`：触发一键安装或 `dryRun` 预演
+```bash
+toolbox list                             # 查看个人数据仓中全部工具及实时安装状态
+toolbox search <keyword> --json          # 检索工具（适合 AI Agent 直接调用）
+toolbox add --from-github owner/repo     # 规则解析并收录到本机数据仓
+toolbox add --from-github owner/repo --ai # 调用配置的 AI 深度解析并收录
+toolbox install <id> --dry-run           # 预览安装命令
+toolbox install <id> --ai                # 调用配置的 AI 辅助安装与验证
+toolbox config show                      # 查看本机配置与个人数据仓同步状态
+toolbox pull / toolbox sync              # 拉取或推送个人 Git 数据仓
+```
 
 ## 仓库结构
 
 ```text
 ai-toolbox/
-├── bin/toolbox.mjs          # 全局 CLI 入口
+├── bin/toolbox.mjs          # 通用 CLI 入口
 ├── src/
-│   ├── registry.mjs         # 清单加载、实时状态检测、项目与 Bot 发现
-│   ├── installer.mjs        # 一键安装执行器（本机 / 项目 / Bot）
+│   ├── config.mjs           # 本机用户配置（~/.ai-toolbox/config.json）
+│   ├── registry.mjs         # 工具清单加载、实时状态检测与 GitHub 规则解析
+│   ├── ai.mjs               # 可配置 AI 引擎（本机 CLI / OpenAI 兼容 API）
+│   ├── installer.mjs        # 一键安装执行器
+│   ├── git-sync.mjs         # 个人数据仓 Git 绑定、Pull 与 Sync
 │   ├── server.mjs           # 本地可视化面板与 REST API 服务
-│   └── docs.mjs             # 自动同步本 README 目录
-├── ui/                      # 可视化 Web 前端（零构建依赖，支持 ?embed=1 嵌入）
-└── registry/
-    ├── schema.json          # 清单字段规范
-    └── tools/*.json         # 单工具注册卡片（单一数据源）
+│   └── docs.mjs             # 个人数据仓 README 生成器
+├── ui/                      # 零构建前端（支持 zh-CN/en、深浅主题、?embed=1）
+├── examples/schema.json     # 工具卡片 JSON Schema 规范
+└── design-system/           # UI 设计系统规范
 ```
-
-> 本 README 由 `toolbox sync-docs` 根据 `registry/tools/*.json` 自动生成。新增或修改工具后运行 `toolbox sync-docs` 即可刷新目录。

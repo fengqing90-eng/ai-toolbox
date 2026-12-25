@@ -1,17 +1,11 @@
-const TYPE_LABELS = {
-  skill: 'Skill 技能',
-  'cli-tool': '本机 CLI / 程序',
-  'sandbox-agent': '隔离沙箱 Agent',
-  mcp: 'MCP 服务',
-  'sdk-package': 'SDK / 依赖包',
-  template: '项目模板',
-};
-
 const state = {
+  lang: 'zh-CN',
   tools: [],
   projects: [],
   bots: [],
-  git: { dirty: false, changedCount: 0, branch: '' },
+  git: { initialized: false, dirty: false, changedCount: 0, remoteUrl: '', branch: '' },
+  config: null,
+  availableClis: [],
   parsedTool: null,
   filter: 'all',
   typeFilter: 'all',
@@ -19,10 +13,67 @@ const state = {
   activeToolId: null,
 };
 
-// 初始化嵌入模式与主题（默认按 MASTER.md 使用 OLED 深色模式）
 const params = new URLSearchParams(window.location.search);
 if (params.get('embed') === '1') {
   document.body.classList.add('embed-mode');
+}
+
+function t(key, vars = {}) {
+  const dict = window.TOOLBOX_I18N?.[state.lang] || window.TOOLBOX_I18N['zh-CN'];
+  let text = dict[key] ?? window.TOOLBOX_I18N['zh-CN'][key] ?? key;
+  for (const [k, v] of Object.entries(vars)) {
+    text = text.replaceAll(`{${k}}`, String(v));
+  }
+  return text;
+}
+
+function getTypeLabel(type) {
+  const map = {
+    skill: 'typeSkill',
+    'cli-tool': 'typeCli',
+    'sandbox-agent': 'typeSandbox',
+    mcp: 'typeMcp',
+    'sdk-package': 'typeSdk',
+    template: 'typeTemplate',
+  };
+  return t(map[type] || type);
+}
+
+function applyLanguage(lang) {
+  state.lang = lang === 'en' ? 'en' : 'zh-CN';
+  document.documentElement.lang = state.lang;
+  document.title = t('pageTitle');
+  try {
+    localStorage.setItem('ai-toolbox-lang', state.lang);
+  } catch {
+    // ignore
+  }
+
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+
+  const searchInput = document.getElementById('searchInput');
+  if (searchInput) searchInput.placeholder = t('searchPlaceholder');
+  const ghInput = document.getElementById('ghRepoInput');
+  if (ghInput) ghInput.placeholder = t('ghInputPlaceholder');
+  const notesInput = document.getElementById('fieldNotes');
+  if (notesInput) notesInput.placeholder = t('notesPlaceholder');
+  const langBtn = document.getElementById('langToggleBtn');
+  if (langBtn) langBtn.textContent = t('langSwitch');
+  const apiHint = document.getElementById('apiHintText');
+  if (apiHint) apiHint.textContent = t('apiHint');
+
+  applyTheme(document.documentElement.getAttribute('data-theme') || 'dark');
+  renderGitSyncBadge();
+  renderCards();
+  if (state.activeToolId) {
+    const tool = state.tools.find((item) => item.id === state.activeToolId);
+    if (tool) renderDetailDrawer(tool);
+  }
+  if (state.parsedTool) {
+    renderParsedPreview(state.parsedTool);
+  }
 }
 
 function applyTheme(theme) {
@@ -31,7 +82,7 @@ function applyTheme(theme) {
   try {
     localStorage.setItem('ai-toolbox-theme', next);
   } catch {
-    // 忽略 iframe 隐私模式下的存储限制
+    // ignore
   }
   const sun = document.querySelector('.icon-sun');
   const moon = document.querySelector('.icon-moon');
@@ -39,12 +90,9 @@ function applyTheme(theme) {
   if (sun && moon && label) {
     sun.classList.toggle('hidden', next === 'dark');
     moon.classList.toggle('hidden', next === 'light');
-    label.textContent = next === 'dark' ? 'OLED 深色' : '浅色模式';
+    label.textContent = next === 'dark' ? t('themeDark') : t('themeLight');
   }
 }
-
-const initialTheme = params.get('theme') || localStorage.getItem('ai-toolbox-theme') || 'dark';
-applyTheme(initialTheme);
 
 function escapeHtml(str) {
   return String(str || '')
@@ -58,7 +106,8 @@ function summarizeInstalledLocations(tool) {
   const locs = [];
   for (const tgt of tool.status?.targets || []) {
     for (const loc of tgt.locations || []) {
-      if (!locs.includes(loc)) locs.push(loc);
+      const display = loc === 'global' ? (state.lang === 'en' ? 'Local Global' : '本机全局') : loc;
+      if (!locs.includes(display)) locs.push(display);
     }
   }
   return locs;
@@ -66,18 +115,19 @@ function summarizeInstalledLocations(tool) {
 
 async function loadData() {
   const statusEl = document.getElementById('resultsStatus');
-  statusEl.textContent = '正在刷新本机安装状态...';
+  statusEl.textContent = t('loadingStatus');
   const res = await fetch('/api/tools');
   const data = await res.json();
   state.tools = data.tools || [];
   state.projects = data.projects || [];
   state.bots = data.bots || [];
-  state.git = data.git || { dirty: false, changedCount: 0, branch: '' };
+  state.git = data.git || state.git;
+  state.config = data.config || state.config;
   renderGitSyncBadge();
   renderStats();
   renderCards();
   if (state.activeToolId) {
-    const updated = state.tools.find((t) => t.id === state.activeToolId);
+    const updated = state.tools.find((item) => item.id === state.activeToolId);
     if (updated) renderDetailDrawer(updated);
   }
 }
@@ -87,19 +137,21 @@ function renderGitSyncBadge() {
   const label = document.getElementById('gitSyncLabel');
   if (!btn || !label) return;
   btn.classList.remove('is-dirty', 'is-clean');
-  if (state.git?.dirty) {
+  if (!state.git?.remoteUrl) {
+    label.textContent = t('syncNotConfigured');
+  } else if (state.git?.dirty) {
     btn.classList.add('is-dirty');
-    label.textContent = `本机 ${state.git.changedCount} 处未同步 · 推到 GitHub`;
+    label.textContent = t('syncDirty', { n: state.git.changedCount || 1 });
   } else {
     btn.classList.add('is-clean');
-    label.textContent = '已与 GitHub 同步';
+    label.textContent = t('syncClean');
   }
 }
 
 function renderStats() {
   const total = state.tools.length;
-  const installed = state.tools.filter((t) => t.status?.installed).length;
-  const embeddable = state.tools.filter((t) => t.canEmbedInProject).length;
+  const installed = state.tools.filter((item) => item.status?.installed).length;
+  const embeddable = state.tools.filter((item) => item.canEmbedInProject).length;
   document.getElementById('statTotal').textContent = String(total);
   document.getElementById('statInstalled').textContent = String(installed);
   document.getElementById('statEmbeddable').textContent = String(embeddable);
@@ -139,7 +191,7 @@ function renderCards() {
   const statusEl = document.getElementById('resultsStatus');
   const list = getFilteredTools();
 
-  statusEl.textContent = `当前显示 ${list.length} / ${state.tools.length} 个工具`;
+  statusEl.textContent = t('resultsCount', { shown: list.length, total: state.tools.length });
 
   if (list.length === 0) {
     grid.innerHTML = '';
@@ -157,23 +209,23 @@ function renderCards() {
         : '';
       const statusText = isInstalled
         ? shortVersion
-          ? `已安装 ${shortVersion}`
-          : '已安装'
-        : '收藏待装';
-      const typeLabel = TYPE_LABELS[tool.type] || tool.type;
+          ? `${t('statusInstalled')} ${shortVersion}`
+          : t('statusInstalled')
+        : t('statusBookmarked');
+      const typeLabel = getTypeLabel(tool.type);
       const tags = (tool.tags || [])
         .slice(0, 5)
         .map((tg) => `<span class="tag">#${escapeHtml(tg)}</span>`)
         .join('');
       const bizBadge = (tool.applicableTo || []).includes('business')
-        ? '<span class="badge badge-biz">业务系统可用</span>'
+        ? `<span class="badge badge-biz">${escapeHtml(t('badgeBusiness'))}</span>`
         : '';
       const embedBadge = tool.canEmbedInProject
-        ? '<span class="badge badge-embed">可进项目</span>'
+        ? `<span class="badge badge-embed">${escapeHtml(t('badgeEmbed'))}</span>`
         : '';
       const locationBanner =
         isInstalled && locations.length
-          ? `<div class="install-locations">已就绪：${escapeHtml(locations.join(' · '))}</div>`
+          ? `<div class="install-locations">${escapeHtml(t('readyAt'))}${escapeHtml(locations.join(' · '))}</div>`
           : '';
 
       return `
@@ -204,10 +256,10 @@ function renderCards() {
           <div class="tag-list">${tags}</div>
 
           <div class="card-footer">
-            <span class="card-meta">${escapeHtml(tool.license || '开源')} · ${(tool.targets || []).length} 个安装配方</span>
+            <span class="card-meta">${escapeHtml(tool.license || t('openSource'))} · ${escapeHtml(t('recipesCount', { n: (tool.targets || []).length }))}</span>
             <div class="card-actions">
-              <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}">详情 / 用法</button>
-              <button type="button" class="btn btn-primary btn-sm" data-open="${escapeHtml(tool.id)}">一键安装</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}">${escapeHtml(t('btnDetail'))}</button>
+              <button type="button" class="btn btn-primary btn-sm" data-open="${escapeHtml(tool.id)}">${escapeHtml(t('btnInstall'))}</button>
             </div>
           </div>
         </article>
@@ -217,7 +269,7 @@ function renderCards() {
 
   grid.querySelectorAll('[data-open]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const tool = state.tools.find((t) => t.id === btn.dataset.open);
+      const tool = state.tools.find((item) => item.id === btn.dataset.open);
       if (tool) openDetailDrawer(tool);
     });
   });
@@ -241,11 +293,11 @@ function renderDetailDrawer(tool) {
   document.getElementById('detailBadges').innerHTML = `
     <span class="badge ${isInstalled ? 'badge-installed' : 'badge-bookmarked'}">
       <span class="status-dot" aria-hidden="true"></span>
-      ${isInstalled ? '已安装' : '收藏待装'}
+      ${escapeHtml(isInstalled ? t('statusInstalled') : t('statusBookmarked'))}
     </span>
-    <span class="badge badge-type">${escapeHtml(TYPE_LABELS[tool.type] || tool.type)}</span>
-    ${tool.canEmbedInProject ? '<span class="badge badge-embed">可集成进项目</span>' : ''}
-    ${(tool.applicableTo || []).includes('business') ? '<span class="badge badge-biz">业务系统可用</span>' : ''}
+    <span class="badge badge-type">${escapeHtml(getTypeLabel(tool.type))}</span>
+    ${tool.canEmbedInProject ? `<span class="badge badge-embed">${escapeHtml(t('badgeEmbed'))}</span>` : ''}
+    ${(tool.applicableTo || []).includes('business') ? `<span class="badge badge-biz">${escapeHtml(t('badgeBusiness'))}</span>` : ''}
   `;
 
   const targets = tool.targets || [];
@@ -253,12 +305,13 @@ function renderDetailDrawer(tool) {
     .map((tgt) => {
       const st = tool.status?.targets?.find((x) => x.targetId === tgt.id);
       const installed = Boolean(st?.installed);
-      const locText = st?.locations?.length ? `（${st.locations.join('、')}）` : '';
+      const locs = (st?.locations || []).map((l) => (l === 'global' ? (state.lang === 'en' ? 'Global' : '本机') : l));
+      const locText = locs.length ? ` (${locs.join(', ')})` : '';
       return `
         <div class="recipe-status-item">
           <span>${escapeHtml(tgt.label)}</span>
           <span class="badge ${installed ? 'badge-installed' : 'badge-bookmarked'}">
-            ${installed ? `已装${escapeHtml(locText)}` : '未安装'}
+            ${escapeHtml(installed ? t('recipeInstalled') + locText : t('recipeNotInstalled'))}
           </span>
         </div>
       `;
@@ -268,11 +321,9 @@ function renderDetailDrawer(tool) {
   const targetOptions = targets
     .map((tgt) => `<option value="${escapeHtml(tgt.id)}">${escapeHtml(tgt.label)}</option>`)
     .join('');
-
   const projectOptions = state.projects
     .map((p) => `<option value="${escapeHtml(p.path)}">${escapeHtml(p.name)}</option>`)
     .join('');
-
   const botOptions = state.bots
     .map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)} (${escapeHtml(b.dirName)})</option>`)
     .join('');
@@ -284,7 +335,7 @@ function renderDetailDrawer(tool) {
         <div style="font-size:12px;color:var(--color-muted-foreground);">${escapeHtml(u.title)}</div>
         <div class="code-row">
           <code>${escapeHtml(u.command)}</code>
-          <button type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="${escapeHtml(u.command)}">复制</button>
+          <button type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="${escapeHtml(u.command)}">${escapeHtml(t('btnCopy'))}</button>
         </div>
       </div>
     `
@@ -293,53 +344,54 @@ function renderDetailDrawer(tool) {
 
   document.getElementById('detailBody').innerHTML = `
     <div class="detail-section">
-      <h3>简介与来源</h3>
+      <h3>${escapeHtml(t('secOverview'))}</h3>
       <p>${escapeHtml(tool.summary)}</p>
       <p style="margin-top:10px;font-size:12.5px;color:var(--color-muted-foreground);">
-        仓库：<a class="detail-link" href="${escapeHtml(tool.repo)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>
-        ${tool.license ? ` · 许可：${escapeHtml(tool.license)}` : ''}
+        ${escapeHtml(t('labelRepo'))}<a class="detail-link" href="${escapeHtml(tool.repo)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>
+        ${tool.license ? ` · ${escapeHtml(t('labelLicense'))}${escapeHtml(tool.license)}` : ''}
       </p>
     </div>
 
     <div class="detail-section">
-      <h3>IDE / ADE 与业务系统集成说明</h3>
-      <p>${escapeHtml(tool.projectIntegrationNote || '暂无说明')}</p>
+      <h3>${escapeHtml(t('secIntegration'))}</h3>
+      <p>${escapeHtml(tool.projectIntegrationNote || t('noNote'))}</p>
       ${
         tool.businessIntegration?.summary
-          ? `<p style="margin-top:10px;"><strong>业务系统接入：</strong>${escapeHtml(tool.businessIntegration.summary)}</p>`
+          ? `<p style="margin-top:10px;"><strong>${escapeHtml(t('labelBizIntegration'))}</strong>${escapeHtml(tool.businessIntegration.summary)}</p>`
           : ''
       }
     </div>
 
     <div class="detail-section">
-      <h3>一键安装工作台</h3>
+      <h3>${escapeHtml(t('secWorkbench'))}</h3>
       <div class="recipe-status-list">${recipeStatusHtml}</div>
       <div class="install-box">
         <div class="install-controls">
           <div class="field-block">
-            <label for="installTargetSelect">选择安装配方</label>
+            <label for="installTargetSelect">${escapeHtml(t('labelSelectRecipe'))}</label>
             <select id="installTargetSelect">${targetOptions}</select>
           </div>
           <div class="field-block hidden" id="installProjectWrap">
-            <label for="installProjectSelect">选择目标业务项目</label>
+            <label for="installProjectSelect">${escapeHtml(t('labelSelectProject'))}</label>
             <select id="installProjectSelect">${projectOptions}</select>
           </div>
           <div class="field-block hidden" id="installBotWrap">
-            <label for="installBotSelect">选择目标 Orca Bot</label>
+            <label for="installBotSelect">${escapeHtml(t('labelSelectBot'))}</label>
             <select id="installBotSelect">${botOptions}</select>
           </div>
         </div>
         <div id="targetNotesHint" style="font-size:12.5px;color:var(--color-muted-foreground);"></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button type="button" id="dryRunBtn" class="btn btn-secondary">预览命令 (Dry Run)</button>
-          <button type="button" id="runInstallBtn" class="btn btn-primary">立即一键安装</button>
+          <button type="button" id="dryRunBtn" class="btn btn-secondary">${escapeHtml(t('btnDryRun'))}</button>
+          <button type="button" id="runInstallBtn" class="btn btn-primary">${escapeHtml(t('btnRunInstall'))}</button>
+          <button type="button" id="aiInstallBtn" class="btn btn-ai">${escapeHtml(t('btnAiInstall'))}</button>
         </div>
         <pre id="installTerminal" class="terminal-output hidden" aria-live="polite"></pre>
       </div>
     </div>
 
-    ${usageHtml ? `<div class="detail-section"><h3>常用用法</h3>${usageHtml}</div>` : ''}
-    ${tool.notes ? `<div class="detail-section"><h3>个人备注</h3><p>${escapeHtml(tool.notes)}</p></div>` : ''}
+    ${usageHtml ? `<div class="detail-section"><h3>${escapeHtml(t('secUsage'))}</h3>${usageHtml}</div>` : ''}
+    ${tool.notes ? `<div class="detail-section"><h3>${escapeHtml(t('secNotes'))}</h3><p>${escapeHtml(tool.notes)}</p></div>` : ''}
   `;
 
   const targetSel = document.getElementById('installTargetSelect');
@@ -349,9 +401,10 @@ function renderDetailDrawer(tool) {
   const botSel = document.getElementById('installBotSelect');
   const notesHint = document.getElementById('targetNotesHint');
   const term = document.getElementById('installTerminal');
+  let lastErrorOutput = '';
 
   function syncTargetScopeUI() {
-    const selected = targets.find((t) => t.id === targetSel.value);
+    const selected = targets.find((x) => x.id === targetSel.value);
     projWrap.classList.toggle('hidden', selected?.scope !== 'project');
     botWrap.classList.toggle('hidden', selected?.scope !== 'bot');
     notesHint.textContent = selected?.notes || '';
@@ -361,13 +414,12 @@ function renderDetailDrawer(tool) {
   syncTargetScopeUI();
 
   async function executeInstall(dryRun) {
-    const selected = targets.find((t) => t.id === targetSel.value);
+    const selected = targets.find((x) => x.id === targetSel.value);
     if (!dryRun && selected?.requiresConfirm) {
-      const ok = window.confirm(`「${selected.label}」体积较大或涉及系统组件，确定现在安装吗？`);
-      if (!ok) return;
+      if (!window.confirm(t('confirmHeavyInstall', { label: selected.label }))) return;
     }
     term.classList.remove('hidden', 'is-error');
-    term.textContent = dryRun ? '正在生成预览命令...' : '正在执行安装，请稍候...';
+    term.textContent = dryRun ? t('termDryRunLoading') : t('termInstallLoading');
 
     const payload = {
       toolId: tool.id,
@@ -384,35 +436,104 @@ function renderDetailDrawer(tool) {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!data.ok) term.classList.add('is-error');
-      term.textContent = data.output || data.error || (data.ok ? '执行完成' : '执行失败');
+      if (!data.ok) {
+        term.classList.add('is-error');
+        lastErrorOutput = data.output || data.error || '';
+      } else {
+        lastErrorOutput = '';
+      }
+      term.textContent = data.output || data.error || (data.ok ? 'OK' : 'Failed');
       if (!dryRun && data.ok) {
         await loadData();
       }
     } catch (err) {
       term.classList.add('is-error');
-      term.textContent = `请求失败: ${err.message}`;
+      lastErrorOutput = err.message;
+      term.textContent = err.message;
+    }
+  }
+
+  async function executeAiInstall() {
+    const selected = targets.find((x) => x.id === targetSel.value);
+    term.classList.remove('hidden', 'is-error');
+    term.textContent = t('termAiInstallLoading');
+    const payload = {
+      toolId: tool.id,
+      targetId: targetSel.value,
+      projectDir: selected?.scope === 'project' ? projSel.value : undefined,
+      botName: selected?.scope === 'bot' ? botSel.value : undefined,
+      errorContext: lastErrorOutput,
+      lang: state.lang,
+    };
+    try {
+      const res = await fetch('/api/ai/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        term.classList.add('is-error');
+      }
+      term.textContent = data.output || data.error || 'Done';
+      if (res.ok && data.ok) {
+        await loadData();
+      }
+    } catch (err) {
+      term.classList.add('is-error');
+      term.textContent = err.message;
     }
   }
 
   document.getElementById('dryRunBtn').addEventListener('click', () => executeInstall(true));
   document.getElementById('runInstallBtn').addEventListener('click', () => executeInstall(false));
+  document.getElementById('aiInstallBtn').addEventListener('click', executeAiInstall);
 
   document.querySelectorAll('.copy-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       await navigator.clipboard.writeText(btn.dataset.copy);
-      btn.textContent = '已复制';
-      setTimeout(() => (btn.textContent = '复制'), 1200);
+      btn.textContent = t('btnCopied');
+      setTimeout(() => (btn.textContent = t('btnCopy')), 1200);
     });
   });
 }
 
-// 交互事件绑定
+// 顶栏交互：中英文切换 / 主题切换 / Git 同步
+document.getElementById('langToggleBtn').addEventListener('click', () => {
+  applyLanguage(state.lang === 'zh-CN' ? 'en' : 'zh-CN');
+});
+
 document.getElementById('themeToggleBtn').addEventListener('click', () => {
   const cur = document.documentElement.getAttribute('data-theme');
   applyTheme(cur === 'dark' ? 'light' : 'dark');
 });
 
+document.getElementById('gitSyncBtn').addEventListener('click', async () => {
+  if (!state.git?.remoteUrl) {
+    openSettingsModal();
+    return;
+  }
+  if (!state.git?.dirty) {
+    window.alert(t('alertNoChanges'));
+    return;
+  }
+  if (!window.confirm(t('confirmSyncPrompt', { n: state.git.changedCount || 1 }))) return;
+  const label = document.getElementById('gitSyncLabel');
+  const prev = label.textContent;
+  label.textContent = t('syncPushing');
+  try {
+    const res = await fetch('/api/git-sync', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || data.error || 'Sync failed');
+    await loadData();
+    window.alert(data.prUrl ? `${data.message}\nPR: ${data.prUrl}` : data.message);
+  } catch (err) {
+    label.textContent = prev;
+    window.alert(err.message);
+  }
+});
+
+// 搜索与筛选
 document.getElementById('searchInput').addEventListener('input', (e) => {
   state.query = e.target.value;
   renderCards();
@@ -442,7 +563,6 @@ document.getElementById('detailModal').addEventListener('click', (e) => {
   if (e.target.id === 'detailModal') closeDetailDrawer();
 });
 
-// 快捷键：按 / 聚焦搜索，按 Esc 关闭弹窗/抽屉
 document.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -450,44 +570,13 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     document.getElementById('searchInput').focus();
   } else if (e.key === 'Escape') {
-    if (!document.getElementById('detailModal').classList.contains('hidden')) {
-      closeDetailDrawer();
-    } else if (!document.getElementById('addModal').classList.contains('hidden')) {
-      closeAddModal();
-    }
+    if (!document.getElementById('detailModal').classList.contains('hidden')) closeDetailDrawer();
+    else if (!document.getElementById('addModal').classList.contains('hidden')) closeAddModal();
+    else if (!document.getElementById('settingsModal').classList.contains('hidden')) closeSettingsModal();
   }
 });
 
-// 顶栏一键同步到 GitHub（按分支保护切同步分支并提 PR）
-document.getElementById('gitSyncBtn').addEventListener('click', async () => {
-  if (!state.git?.dirty) {
-    window.alert('本机收纳盒与 GitHub 当前分支已是同步状态，无需推送。');
-    return;
-  }
-  const ok = window.confirm(
-    `本机收纳盒有 ${state.git.changedCount} 处未同步变更。\n确认将新增/更新的工具清单提交到同步分支并推送到 GitHub（不会直接推送 main）吗？`
-  );
-  if (!ok) return;
-  const label = document.getElementById('gitSyncLabel');
-  const prev = label.textContent;
-  label.textContent = '正在推送到 GitHub...';
-  try {
-    const res = await fetch('/api/git-sync', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || data.error || '同步失败');
-    await loadData();
-    window.alert(
-      data.prUrl
-        ? `${data.message}\nPR 链接：${data.prUrl}`
-        : data.message
-    );
-  } catch (err) {
-    label.textContent = prev;
-    window.alert(`同步失败：${err.message}`);
-  }
-});
-
-// 新增工具弹窗（贴链接一键解析 -> 预览确认；高级字段折叠）
+// ================= 收录新工具弹窗 =================
 const addModal = document.getElementById('addModal');
 const addForm = document.getElementById('addForm');
 const addFormError = document.getElementById('addFormError');
@@ -500,11 +589,11 @@ function renderParsedPreview(data) {
     parsedPreview.innerHTML = '';
     return;
   }
-  const typeLabel = TYPE_LABELS[data.type] || data.type;
+  const typeLabel = getTypeLabel(data.type);
   const recipesHtml = (data.targets || [])
     .map(
-      (t) =>
-        `<div class="parsed-recipe-item"><strong>[${escapeHtml(t.scope)}] ${escapeHtml(t.label)}</strong><br/>${escapeHtml(t.installCmd)}</div>`
+      (item) =>
+        `<div class="parsed-recipe-item"><strong>[${escapeHtml(item.scope)}] ${escapeHtml(item.label)}</strong><br/>${escapeHtml(item.installCmd)}</div>`
     )
     .join('');
 
@@ -515,10 +604,10 @@ function renderParsedPreview(data) {
         <div class="badge-row" style="margin-top:6px;">
           <span class="badge badge-type">${escapeHtml(typeLabel)}</span>
           <span class="badge badge-bookmarked">${escapeHtml(data.category)}</span>
-          ${data.canEmbedInProject ? '<span class="badge badge-embed">可进项目</span>' : ''}
-          ${(data.applicableTo || []).includes('business') ? '<span class="badge badge-biz">业务系统可用</span>' : ''}
-          ${data.license ? `<span class="badge badge-bookmarked">${escapeHtml(data.license)}</span>` : ''}
-          ${data.alreadyRegistered ? '<span class="badge badge-installed">盒中已有（保存将更新）</span>' : ''}
+          ${data.canEmbedInProject ? `<span class="badge badge-embed">${escapeHtml(t('badgeEmbed'))}</span>` : ''}
+          ${(data.applicableTo || []).includes('business') ? `<span class="badge badge-biz">${escapeHtml(t('badgeBusiness'))}</span>` : ''}
+          ${data.analyzedBy ? `<span class="badge badge-installed">AI: ${escapeHtml(data.analyzedBy)}</span>` : ''}
+          ${data.alreadyRegistered ? `<span class="badge badge-installed">${escapeHtml(t('alreadyInBox'))}</span>` : ''}
         </div>
       </div>
       ${data.stars ? `<span class="badge badge-bookmarked">★ ${Number(data.stars).toLocaleString()}</span>` : ''}
@@ -552,56 +641,65 @@ addModal.addEventListener('click', (e) => {
   if (e.target.id === 'addModal') closeAddModal();
 });
 
-async function handleParseGithub() {
+function populateAddFormFromParsed(data) {
+  state.parsedTool = data;
+  addForm.elements.id.value = data.id || '';
+  addForm.elements.name.value = data.name || '';
+  addForm.elements.type.value = data.type || 'cli-tool';
+  addForm.elements.category.value = data.category || 'AI Tools';
+  addForm.elements.summary.value = data.summary || '';
+  addForm.elements.repo.value = data.repo || '';
+  addForm.elements.tags.value = (data.tags || []).join(', ');
+  addForm.elements.envAde.checked = (data.applicableTo || []).includes('ade');
+  addForm.elements.envBiz.checked = (data.applicableTo || []).includes('business');
+  addForm.elements.canEmbedInProject.checked = Boolean(data.canEmbedInProject);
+  const firstTarget = (data.targets || [])[0];
+  if (firstTarget) {
+    addForm.elements.targetScope.value = firstTarget.scope || 'global';
+    addForm.elements.detectCmd.value = firstTarget.detectCmd || '';
+    addForm.elements.installCmd.value = firstTarget.installCmd || '';
+  }
+  renderParsedPreview(data);
+}
+
+async function handleParseGithub(useAi = false) {
   const repo = document.getElementById('ghRepoInput').value.trim();
   if (!repo) {
-    addFormError.textContent = '请先粘贴一个 GitHub 仓库地址或 owner/repo';
+    addFormError.textContent = t('errEnterRepo');
     addFormError.classList.remove('hidden');
     return;
   }
-  const btn = document.getElementById('fetchGhBtn');
-  btn.textContent = '解析中...';
+  const btn = document.getElementById(useAi ? 'aiAnalyzeBtn' : 'fetchGhBtn');
+  const prevText = btn.textContent;
+  btn.textContent = t('parsing');
   btn.disabled = true;
   addFormError.classList.add('hidden');
   try {
-    const res = await fetch(`/api/github-meta?repo=${encodeURIComponent(repo)}`);
+    const res = useAi
+      ? await fetch('/api/ai/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repo, lang: state.lang }),
+        })
+      : await fetch(`/api/github-meta?repo=${encodeURIComponent(repo)}`);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '解析失败');
-    state.parsedTool = data;
-
-    // 反向填充折叠区里的高级字段，方便用户按需微调
-    addForm.elements.id.value = data.id || '';
-    addForm.elements.name.value = data.name || '';
-    addForm.elements.type.value = data.type || 'cli-tool';
-    addForm.elements.category.value = data.category || 'AI 工具';
-    addForm.elements.summary.value = data.summary || '';
-    addForm.elements.repo.value = data.repo || '';
-    addForm.elements.tags.value = (data.tags || []).join(', ');
-    addForm.elements.envAde.checked = (data.applicableTo || []).includes('ade');
-    addForm.elements.envBiz.checked = (data.applicableTo || []).includes('business');
-    addForm.elements.canEmbedInProject.checked = Boolean(data.canEmbedInProject);
-    const firstTarget = (data.targets || [])[0];
-    if (firstTarget) {
-      addForm.elements.targetScope.value = firstTarget.scope || 'global';
-      addForm.elements.detectCmd.value = firstTarget.detectCmd || '';
-      addForm.elements.installCmd.value = firstTarget.installCmd || '';
-    }
-
-    renderParsedPreview(data);
+    if (!res.ok) throw new Error(data.error || 'Parse failed');
+    populateAddFormFromParsed(data);
   } catch (err) {
     addFormError.textContent = err.message;
     addFormError.classList.remove('hidden');
   } finally {
-    btn.textContent = '一键解析';
+    btn.textContent = prevText;
     btn.disabled = false;
   }
 }
 
-document.getElementById('fetchGhBtn').addEventListener('click', handleParseGithub);
+document.getElementById('fetchGhBtn').addEventListener('click', () => handleParseGithub(false));
+document.getElementById('aiAnalyzeBtn').addEventListener('click', () => handleParseGithub(true));
 document.getElementById('ghRepoInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
-    handleParseGithub();
+    handleParseGithub(false);
   }
 });
 
@@ -609,9 +707,8 @@ addForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   addFormError.classList.add('hidden');
 
-  // 若用户还没点“一键解析”但填了 GitHub 地址，自动先解析
   if (!addForm.elements.id.value.trim() && document.getElementById('ghRepoInput').value.trim()) {
-    await handleParseGithub();
+    await handleParseGithub(false);
     if (!addForm.elements.id.value.trim()) return;
   }
 
@@ -620,7 +717,6 @@ addForm.addEventListener('submit', async (e) => {
   if (fd.get('envAde')) applicableTo.push('ade');
   if (fd.get('envBiz')) applicableTo.push('business');
 
-  // 如果用户未修改主安装命令且保留了多条自动解析的配方，保留全部自动解析配方
   const parsed = state.parsedTool;
   let targets;
   if (parsed?.targets?.length) {
@@ -644,6 +740,7 @@ addForm.addEventListener('submit', async (e) => {
     applicableTo: applicableTo.length ? applicableTo : ['ade'],
     canEmbedInProject: Boolean(fd.get('canEmbedInProject')),
     projectIntegrationNote: parsed?.projectIntegrationNote || fd.get('notes') || '',
+    businessIntegration: parsed?.businessIntegration,
     targets,
     targetScope: fd.get('targetScope'),
     detectCmd: fd.get('detectCmd'),
@@ -659,7 +756,7 @@ addForm.addEventListener('submit', async (e) => {
       body: JSON.stringify(payload),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '保存失败');
+    if (!res.ok) throw new Error(data.error || 'Save failed');
     closeAddModal();
     await loadData();
   } catch (err) {
@@ -668,4 +765,190 @@ addForm.addEventListener('submit', async (e) => {
   }
 });
 
+// ================= 本机设置弹窗（AI 引擎 + 个人 Git 数据仓） =================
+const settingsModal = document.getElementById('settingsModal');
+const settingsForm = document.getElementById('settingsForm');
+const settingsError = document.getElementById('settingsError');
+
+function closeSettingsModal() {
+  settingsModal.classList.add('hidden');
+  settingsError.classList.add('hidden');
+}
+
+function syncSettingsAiVisibility() {
+  const mode = document.getElementById('cfgAiMode').value;
+  document.getElementById('aiCliFields').classList.toggle('hidden', mode !== 'cli');
+  document.getElementById('aiApiFields').classList.toggle('hidden', mode !== 'api');
+  const cliRuntime = document.getElementById('cfgAiCli').value;
+  document.getElementById('customCliWrap').classList.toggle('hidden', cliRuntime !== 'custom');
+}
+
+async function openSettingsModal() {
+  settingsError.classList.add('hidden');
+  document.getElementById('testAiResult').textContent = '';
+  document.getElementById('gitActionResult').textContent = '';
+  const res = await fetch('/api/config');
+  const data = await res.json();
+  const cfg = data.config;
+  state.config = cfg;
+  state.availableClis = data.availableClis || [];
+
+  const cliSel = document.getElementById('cfgAiCli');
+  cliSel.innerHTML = [
+    ...state.availableClis.map((c) => {
+      const tag = c.available ? `[${t('cliReady')}]` : `[${t('cliMissing')}]`;
+      return `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label)} ${escapeHtml(tag)}</option>`;
+    }),
+    `<option value="custom">Custom CLI Template</option>`,
+  ].join('');
+
+  document.getElementById('cfgAiMode').value = cfg.ai?.mode || 'none';
+  cliSel.value = cfg.ai?.cliRuntime || 'codex';
+  document.getElementById('cfgCustomCli').value = cfg.ai?.customCliTemplate || '';
+  document.getElementById('cfgApiBase').value = cfg.ai?.apiBaseUrl || '';
+  document.getElementById('cfgApiModel').value = cfg.ai?.apiModel || '';
+  document.getElementById('cfgApiKey').value = '';
+  document.getElementById('apiKeyStatusHint').textContent = cfg.ai?.hasApiKey
+    ? `Saved: ${cfg.ai.apiKeyMasked}`
+    : '';
+
+  document.getElementById('cfgDataDir').value = cfg.dataDir || '';
+  document.getElementById('cfgGitRemote').value = cfg.git?.remoteUrl || '';
+  document.getElementById('cfgGitBranch').value = cfg.git?.branch || 'main';
+  document.getElementById('cfgGitSyncMode').value = cfg.git?.syncMode || 'pr';
+  document.getElementById('cfgWorkspaceDirs').value = (cfg.workspaceDirs || []).join(', ');
+  document.getElementById('configPathHint').textContent = cfg.configFile || '';
+
+  syncSettingsAiVisibility();
+  settingsModal.classList.remove('hidden');
+}
+
+document.getElementById('openSettingsBtn').addEventListener('click', openSettingsModal);
+document.getElementById('closeSettingsBtn').addEventListener('click', closeSettingsModal);
+document.getElementById('cancelSettingsBtn').addEventListener('click', closeSettingsModal);
+settingsModal.addEventListener('click', (e) => {
+  if (e.target.id === 'settingsModal') closeSettingsModal();
+});
+document.getElementById('cfgAiMode').addEventListener('change', syncSettingsAiVisibility);
+document.getElementById('cfgAiCli').addEventListener('change', syncSettingsAiVisibility);
+
+async function saveSettingsPayload() {
+  const fd = new FormData(settingsForm);
+  const workspaceDirs = String(fd.get('workspaceDirs') || '')
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const payload = {
+    language: state.lang,
+    dataDir: String(fd.get('dataDir') || '').trim(),
+    workspaceDirs,
+    git: {
+      remoteUrl: String(fd.get('gitRemote') || '').trim(),
+      branch: String(fd.get('gitBranch') || 'main').trim(),
+      syncMode: String(fd.get('gitSyncMode') || 'pr'),
+    },
+    ai: {
+      mode: String(fd.get('aiMode') || 'none'),
+      cliRuntime: String(fd.get('cliRuntime') || 'codex'),
+      customCliTemplate: String(fd.get('customCliTemplate') || '').trim(),
+      apiBaseUrl: String(fd.get('apiBaseUrl') || '').trim(),
+      apiModel: String(fd.get('apiModel') || '').trim(),
+      apiKey: String(fd.get('apiKey') || '').trim(),
+    },
+  };
+  const res = await fetch('/api/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Failed to save config');
+  state.config = data.config;
+  state.git = data.git;
+  renderGitSyncBadge();
+  return data;
+}
+
+settingsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  settingsError.classList.add('hidden');
+  try {
+    await saveSettingsPayload();
+    closeSettingsModal();
+    await loadData();
+  } catch (err) {
+    settingsError.textContent = err.message;
+    settingsError.classList.remove('hidden');
+  }
+});
+
+document.getElementById('testAiBtn').addEventListener('click', async () => {
+  const hint = document.getElementById('testAiResult');
+  hint.textContent = '...';
+  try {
+    await saveSettingsPayload();
+    const res = await fetch('/api/ai/test', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Test failed');
+    hint.textContent = data.message;
+  } catch (err) {
+    hint.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById('bindGitBtn').addEventListener('click', async () => {
+  const hint = document.getElementById('gitActionResult');
+  hint.textContent = '...';
+  try {
+    await saveSettingsPayload();
+    const res = await fetch('/api/git-init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        remoteUrl: document.getElementById('cfgGitRemote').value.trim(),
+        branch: document.getElementById('cfgGitBranch').value.trim() || 'main',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Bind failed');
+    hint.textContent = data.message;
+    await loadData();
+  } catch (err) {
+    hint.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById('pullGitBtn').addEventListener('click', async () => {
+  const hint = document.getElementById('gitActionResult');
+  hint.textContent = '...';
+  try {
+    const res = await fetch('/api/git-pull', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Pull failed');
+    hint.textContent = data.message;
+    await loadData();
+  } catch (err) {
+    hint.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById('pushGitBtn').addEventListener('click', async () => {
+  const hint = document.getElementById('gitActionResult');
+  hint.textContent = '...';
+  try {
+    const res = await fetch('/api/git-sync', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Sync failed');
+    hint.textContent = data.prUrl ? `${data.message} (${data.prUrl})` : data.message;
+    await loadData();
+  } catch (err) {
+    hint.textContent = `Error: ${err.message}`;
+  }
+});
+
+// 初始化语言、主题并拉取数据
+const initialLang = params.get('lang') || localStorage.getItem('ai-toolbox-lang') || 'zh-CN';
+const initialTheme = params.get('theme') || localStorage.getItem('ai-toolbox-theme') || 'dark';
+applyTheme(initialTheme);
+applyLanguage(initialLang);
 loadData();
