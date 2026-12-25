@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Toolbox — 个人 AI 工具与技能注册中心</title>
+  <title>我的AI工具箱 — My AI Toolbox</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -24,34 +24,46 @@
           </div>
           <div>
             <div class="brand-title-row">
-              <h1>AI Toolbox</h1>
-              <span class="version-pill">Registry v1.0</span>
+              <h1 data-i18n="brandTitle">我的AI工具箱</h1>
+              <span class="version-pill" data-i18n="brandVersion">v2.0</span>
             </div>
-            <p class="brand-sub">AI 工具 · Skill · 沙箱 Agent 统一注册与一键安装中心</p>
+            <p class="brand-sub" data-i18n="brandSub">通用 AI 工具 · Skill · 沙箱 Agent 注册与一键安装中心</p>
           </div>
         </div>
 
         <div class="topbar-actions">
-          <button id="themeToggleBtn" type="button" class="btn btn-ghost" aria-label="切换浅色或深色主题" title="切换主题">
-            <svg class="icon-sun hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button id="gitSyncBtn" type="button" class="btn btn-sync">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="gitSyncLabel">...</span>
+          </button>
+          <button id="langToggleBtn" type="button" class="btn btn-ghost" aria-label="Switch Language">EN</button>
+          <button id="themeToggleBtn" type="button" class="btn btn-ghost" aria-label="Toggle Theme">
+            <svg class="icon-sun hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
             </svg>
-            <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
             </svg>
             <span id="themeToggleLabel">OLED 深色</span>
+          </button>
+          <button id="openSettingsBtn" type="button" class="btn btn-secondary">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z" />
+            </svg>
+            <span data-i18n="btnSettings">设置</span>
           </button>
           <button id="refreshBtn" type="button" class="btn btn-secondary">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" />
             </svg>
-            <span>刷新状态</span>
+            <span data-i18n="btnRefresh">刷新状态</span>
           </button>
           <button id="openAddBtn" type="button" class="btn btn-primary">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
-            <span>收录新工具</span>
+            <span data-i18n="btnAddTool">收录新工具</span>
           </button>
         </div>
       </div>
@@ -59,27 +71,27 @@
 
     <main class="main-container">
       <!-- 主检索区 + 实时统计 -->
-      <section class="hero-panel" aria-label="工具检索与概览">
+      <section class="hero-panel">
         <div class="hero-top">
           <div class="hero-copy">
-            <h2>快速检索、核对状态并一键安装到本机、业务项目或 Orca Bot</h2>
-            <p>所有工具登记在单一 Git 注册表中，支持 CLI、本机 IDE/ADE 与业务系统同步调用。</p>
+            <h2 data-i18n="heroTitle">快速检索、核对状态，并一键安装到本机、业务项目或 AI Bot</h2>
+            <p data-i18n="heroSub">程序与个人数据完全解耦：支持自定义个人 Git 数据仓同步、规则快解析与可配置 AI 引擎辅助安装。</p>
           </div>
           <div class="stats-strip" id="statsGrid">
             <div class="stat-pill">
-              <span class="stat-label">已收录</span>
+              <span class="stat-label" data-i18n="statTotal">已收录</span>
               <strong class="stat-value" id="statTotal">-</strong>
             </div>
             <div class="stat-pill stat-pill-accent">
-              <span class="stat-label">本机已装</span>
+              <span class="stat-label" data-i18n="statInstalled">本机已装</span>
               <strong class="stat-value" id="statInstalled">-</strong>
             </div>
             <div class="stat-pill">
-              <span class="stat-label">可进项目</span>
+              <span class="stat-label" data-i18n="statEmbeddable">可进项目</span>
               <strong class="stat-value" id="statEmbeddable">-</strong>
             </div>
             <div class="stat-pill">
-              <span class="stat-label">项目 / Bots</span>
+              <span class="stat-label" data-i18n="statTargets">项目 / Bots</span>
               <strong class="stat-value" id="statTargets">-</strong>
             </div>
           </div>
@@ -87,59 +99,54 @@
 
         <div class="search-toolbar">
           <div class="search-field-wrap">
-            <label for="searchInput" class="sr-only">搜索已收录的 AI 工具</label>
+            <label for="searchInput" class="sr-only">Search</label>
             <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
             </svg>
-            <input
-              id="searchInput"
-              type="search"
-              autocomplete="off"
-              placeholder="按名称、场景、分类或标签检索（例如：抓包、UI、沙箱、Designer、SDK）..."
-            />
+            <input id="searchInput" type="search" autocomplete="off" />
             <kbd class="kbd-hint" aria-hidden="true">/</kbd>
           </div>
 
           <div class="filter-bar">
-            <div class="filter-group" id="envFilters" role="tablist" aria-label="按场景筛选">
-              <button type="button" class="chip active" data-filter="all" role="tab" aria-selected="true">全部</button>
-              <button type="button" class="chip" data-filter="installed" role="tab" aria-selected="false">已安装</button>
-              <button type="button" class="chip" data-filter="ade" role="tab" aria-selected="false">IDE / ADE</button>
-              <button type="button" class="chip" data-filter="business" role="tab" aria-selected="false">业务系统可用</button>
-              <button type="button" class="chip" data-filter="embed" role="tab" aria-selected="false">可直接进项目</button>
+            <div class="filter-group" id="envFilters" role="tablist">
+              <button type="button" class="chip active" data-filter="all" data-i18n="filterAll" role="tab" aria-selected="true">全部</button>
+              <button type="button" class="chip" data-filter="installed" data-i18n="filterInstalled" role="tab" aria-selected="false">已安装</button>
+              <button type="button" class="chip" data-filter="ade" data-i18n="filterAde" role="tab" aria-selected="false">IDE / ADE</button>
+              <button type="button" class="chip" data-filter="business" data-i18n="filterBusiness" role="tab" aria-selected="false">业务系统可用</button>
+              <button type="button" class="chip" data-filter="embed" data-i18n="filterEmbed" role="tab" aria-selected="false">可直接进项目</button>
             </div>
 
             <div class="filter-right">
-              <label for="typeFilter" class="select-label">类型</label>
+              <label for="typeFilter" class="select-label" data-i18n="typeLabel">类型</label>
               <select id="typeFilter" class="select-input">
-                <option value="all">全部类型</option>
-                <option value="skill">Skill 技能</option>
-                <option value="cli-tool">本机 CLI / 程序</option>
-                <option value="sandbox-agent">隔离沙箱 Agent</option>
-                <option value="mcp">MCP 服务</option>
-                <option value="sdk-package">SDK / 依赖包</option>
-                <option value="template">项目模板</option>
+                <option value="all" data-i18n="typeAll">全部类型</option>
+                <option value="skill" data-i18n="typeSkill">Skill 技能</option>
+                <option value="cli-tool" data-i18n="typeCli">本机 CLI / 程序</option>
+                <option value="sandbox-agent" data-i18n="typeSandbox">隔离沙箱 Agent</option>
+                <option value="mcp" data-i18n="typeMcp">MCP 服务</option>
+                <option value="sdk-package" data-i18n="typeSdk">SDK / 依赖包</option>
+                <option value="template" data-i18n="typeTemplate">项目模板</option>
               </select>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 结果计数提示（无障碍原子状态区） -->
+      <!-- 结果计数提示 -->
       <div class="results-bar">
-        <span id="resultsStatus" class="results-status" role="status" aria-atomic="true">正在加载工具注册表...</span>
-        <span class="api-hint">API: <code>/api/tools</code> · 嵌入模式: <code>/?embed=1</code></span>
+        <span id="resultsStatus" class="results-status" role="status" aria-atomic="true">...</span>
+        <span class="api-hint" id="apiHintText"></span>
       </div>
 
       <!-- 工具卡片网格 -->
-      <section id="cardsGrid" class="cards-grid" aria-label="已收录工具列表"></section>
+      <section id="cardsGrid" class="cards-grid"></section>
 
       <div id="emptyState" class="empty-state hidden">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
         </svg>
-        <p class="empty-title">未找到匹配的工具</p>
-        <p class="empty-sub">换个关键词、清空筛选条件，或点击右上角「收录新工具」把新发现的项目登记进来。</p>
+        <p class="empty-title" data-i18n="emptyTitle">还没有收录匹配的工具</p>
+        <p class="empty-sub" data-i18n="emptySub"></p>
       </div>
     </main>
   </div>
@@ -152,7 +159,7 @@
           <div class="drawer-badges" id="detailBadges"></div>
           <h2 id="detailTitle"></h2>
         </div>
-        <button type="button" class="icon-btn" id="closeDetailBtn" aria-label="关闭详情抽屉">
+        <button type="button" class="icon-btn" id="closeDetailBtn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -162,15 +169,15 @@
     </div>
   </div>
 
-  <!-- 收录新工具弹窗 -->
+  <!-- 收录新工具弹窗（默认极简：贴地址一键解析 -> 预览确认；支持 AI 深度解析） -->
   <div id="addModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">
     <div class="dialog">
       <div class="drawer-header">
         <div>
-          <h2 id="addModalTitle">收录新工具到注册表</h2>
-          <p class="dialog-sub">输入 GitHub 仓库可自动拉取简介与标签，保存后立即可在 CLI 与面板中一键安装。</p>
+          <h2 id="addModalTitle" data-i18n="addModalTitle">收录新工具到本机数据仓</h2>
+          <p class="dialog-sub" data-i18n="addModalSub"></p>
         </div>
-        <button type="button" class="icon-btn" id="closeAddBtn" aria-label="关闭收录弹窗">
+        <button type="button" class="icon-btn" id="closeAddBtn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -179,99 +186,231 @@
 
       <form id="addForm" class="form-body">
         <div class="field-block">
-          <label for="ghRepoInput">从 GitHub 快速拉取元信息</label>
+          <label for="ghRepoInput" data-i18n="labelGhInput"></label>
           <div class="github-fetch-row">
-            <input id="ghRepoInput" type="text" placeholder="owner/repo 或完整 GitHub 仓库链接" />
-            <button type="button" id="fetchGhBtn" class="btn btn-secondary">拉取信息</button>
+            <input id="ghRepoInput" type="text" />
+            <button type="button" id="fetchGhBtn" class="btn btn-secondary" data-i18n="btnRuleParse">快速解析（脚本）</button>
+            <button type="button" id="aiAnalyzeBtn" class="btn btn-primary" data-i18n="btnAiParse">AI 深度解析</button>
           </div>
+          <span class="field-hint" data-i18n="parseHint"></span>
         </div>
 
-        <div class="form-grid">
-          <div class="field-block">
-            <label for="fieldId">工具 ID（小写英文与连字符）*</label>
-            <input id="fieldId" name="id" required placeholder="例如 my-ai-tool" />
-          </div>
-          <div class="field-block">
-            <label for="fieldName">显示名称 *</label>
-            <input id="fieldName" name="name" required placeholder="例如 My AI Tool" />
-          </div>
-          <div class="field-block">
-            <label for="fieldType">工具类型</label>
-            <select id="fieldType" name="type">
-              <option value="cli-tool">本机 CLI / 程序</option>
-              <option value="skill">Skill 技能</option>
-              <option value="sandbox-agent">隔离沙箱 Agent</option>
-              <option value="mcp">MCP 服务</option>
-              <option value="sdk-package">SDK / 依赖包</option>
-              <option value="template">项目模板</option>
-            </select>
-          </div>
-          <div class="field-block">
-            <label for="fieldCategory">分类</label>
-            <input id="fieldCategory" name="category" placeholder="例如 前端设计 / 数据采集" value="AI 工具" />
-          </div>
-        </div>
+        <div id="parsedPreview" class="parsed-preview hidden"></div>
 
         <div class="field-block">
-          <label for="fieldSummary">一句话定位 *</label>
-          <textarea id="fieldSummary" name="summary" rows="2" required placeholder="说明这个工具是干什么用的、最适合什么场景"></textarea>
+          <label for="fieldNotes" data-i18n="labelPersonalNotes"></label>
+          <input id="fieldNotes" name="notes" />
         </div>
 
-        <div class="form-grid">
-          <div class="field-block">
-            <label for="fieldRepo">仓库链接</label>
-            <input id="fieldRepo" name="repo" placeholder="https://github.com/..." />
-          </div>
-          <div class="field-block">
-            <label for="fieldTags">标签（逗号分隔）</label>
-            <input id="fieldTags" name="tags" placeholder="agent, cli, frontend" />
-          </div>
-        </div>
+        <details id="advancedDetails" class="advanced-details">
+          <summary data-i18n="advancedSummary"></summary>
+          <div class="advanced-body">
+            <div class="form-grid">
+              <div class="field-block">
+                <label for="fieldId" data-i18n="labelId"></label>
+                <input id="fieldId" name="id" required />
+              </div>
+              <div class="field-block">
+                <label for="fieldName" data-i18n="labelName"></label>
+                <input id="fieldName" name="name" required />
+              </div>
+              <div class="field-block">
+                <label for="fieldType" data-i18n="labelType"></label>
+                <select id="fieldType" name="type">
+                  <option value="cli-tool" data-i18n="typeCli"></option>
+                  <option value="skill" data-i18n="typeSkill"></option>
+                  <option value="sandbox-agent" data-i18n="typeSandbox"></option>
+                  <option value="mcp" data-i18n="typeMcp"></option>
+                  <option value="sdk-package" data-i18n="typeSdk"></option>
+                  <option value="template" data-i18n="typeTemplate"></option>
+                </select>
+              </div>
+              <div class="field-block">
+                <label for="fieldCategory" data-i18n="labelCategory"></label>
+                <input id="fieldCategory" name="category" value="AI Tools" />
+              </div>
+            </div>
 
-        <fieldset class="check-fieldset">
-          <legend>适用范围与集成能力</legend>
-          <div class="checkbox-row">
-            <label class="inline-check"><input type="checkbox" name="envAde" checked /> 适用于 IDE / ADE</label>
-            <label class="inline-check"><input type="checkbox" name="envBiz" /> 适用于业务系统</label>
-            <label class="inline-check"><input type="checkbox" name="canEmbedInProject" /> 可直接集成到项目</label>
-          </div>
-        </fieldset>
+            <div class="field-block">
+              <label for="fieldSummary" data-i18n="labelSummary"></label>
+              <textarea id="fieldSummary" name="summary" rows="2" required></textarea>
+            </div>
 
-        <div class="form-grid">
-          <div class="field-block">
-            <label for="fieldScope">默认安装目标</label>
-            <select id="fieldScope" name="targetScope">
-              <option value="global">本机全局（global）</option>
-              <option value="project">指定业务项目（project）</option>
-              <option value="bot">指定 Orca Bot（bot）</option>
-            </select>
-          </div>
-          <div class="field-block">
-            <label for="fieldDetect">状态检测命令（可选）</label>
-            <input id="fieldDetect" name="detectCmd" placeholder="command -v xxx >/dev/null 2>&1" />
-          </div>
-        </div>
+            <div class="form-grid">
+              <div class="field-block">
+                <label for="fieldRepo" data-i18n="labelRepoField"></label>
+                <input id="fieldRepo" name="repo" />
+              </div>
+              <div class="field-block">
+                <label for="fieldTags" data-i18n="labelTags"></label>
+                <input id="fieldTags" name="tags" />
+              </div>
+            </div>
 
-        <div class="field-block">
-          <label for="fieldInstall">一键安装命令（项目可用 {{TARGET_DIR}}，Bot 可用 {{BOT_SKILLS_DIR}}）</label>
-          <input id="fieldInstall" name="installCmd" placeholder="例如 uv tool install xxx 或 npm install -g xxx" />
-        </div>
+            <fieldset class="check-fieldset">
+              <legend data-i18n="legendScope"></legend>
+              <div class="checkbox-row">
+                <label class="inline-check"><input type="checkbox" name="envAde" checked /> <span data-i18n="checkAde"></span></label>
+                <label class="inline-check"><input type="checkbox" name="envBiz" /> <span data-i18n="checkBiz"></span></label>
+                <label class="inline-check"><input type="checkbox" name="canEmbedInProject" /> <span data-i18n="checkEmbed"></span></label>
+              </div>
+            </fieldset>
 
-        <div class="field-block">
-          <label for="fieldNotes">项目集成说明与个人备注</label>
-          <textarea id="fieldNotes" name="notes" rows="2" placeholder="记录怎么用、适合哪个项目、注意事项"></textarea>
-        </div>
+            <div class="form-grid">
+              <div class="field-block">
+                <label for="fieldScope" data-i18n="labelTargetScope"></label>
+                <select id="fieldScope" name="targetScope">
+                  <option value="global" data-i18n="scopeGlobal"></option>
+                  <option value="project" data-i18n="scopeProject"></option>
+                  <option value="bot" data-i18n="scopeBot"></option>
+                </select>
+              </div>
+              <div class="field-block">
+                <label for="fieldDetect" data-i18n="labelDetectCmd"></label>
+                <input id="fieldDetect" name="detectCmd" />
+              </div>
+            </div>
+
+            <div class="field-block">
+              <label for="fieldInstall" data-i18n="labelInstallCmd"></label>
+              <input id="fieldInstall" name="installCmd" />
+            </div>
+          </div>
+        </details>
 
         <div id="addFormError" class="error-banner hidden" role="alert"></div>
 
         <div class="dialog-footer">
-          <button type="button" class="btn btn-secondary" id="cancelAddBtn">取消</button>
-          <button type="submit" class="btn btn-primary">保存到收纳盒</button>
+          <span class="footer-scope-note" data-i18n="footerScopeNote"></span>
+          <div style="display:flex;gap:10px;">
+            <button type="button" class="btn btn-secondary" id="cancelAddBtn" data-i18n="btnCancel"></button>
+            <button type="submit" id="saveToolBtn" class="btn btn-primary" data-i18n="btnSaveTool"></button>
+          </div>
         </div>
       </form>
     </div>
   </div>
 
+  <!-- 本机设置弹窗（AI 引擎 + 个人 Git 数据仓 + 扫描路径） -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="dialog dialog-wide">
+      <div class="drawer-header">
+        <div>
+          <h2 id="settingsModalTitle" data-i18n="settingsTitle">我的AI工具箱 · 本机设置</h2>
+          <p class="dialog-sub" data-i18n="settingsSub"></p>
+        </div>
+        <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="settingsForm" class="form-body">
+        <!-- 1. AI 引擎配置 -->
+        <div class="detail-section">
+          <h3 data-i18n="secAiSettings"></h3>
+          <div class="install-box">
+            <div class="field-block">
+              <label for="cfgAiMode" data-i18n="labelAiMode"></label>
+              <select id="cfgAiMode" name="aiMode">
+                <option value="none" data-i18n="aiModeNone"></option>
+                <option value="cli" data-i18n="aiModeCli"></option>
+                <option value="api" data-i18n="aiModeApi"></option>
+              </select>
+            </div>
+
+            <div id="aiCliFields" class="install-box hidden">
+              <div class="field-block">
+                <label for="cfgAiCli" data-i18n="labelAiCli"></label>
+                <select id="cfgAiCli" name="cliRuntime"></select>
+              </div>
+              <div id="customCliWrap" class="field-block hidden">
+                <label for="cfgCustomCli" data-i18n="labelCustomCli"></label>
+                <input id="cfgCustomCli" name="customCliTemplate" placeholder="my-agent run --prompt {{PROMPT}}" />
+              </div>
+            </div>
+
+            <div id="aiApiFields" class="form-grid hidden">
+              <div class="field-block">
+                <label for="cfgApiBase" data-i18n="labelApiBase"></label>
+                <input id="cfgApiBase" name="apiBaseUrl" placeholder="https://api.openai.com/v1" />
+              </div>
+              <div class="field-block">
+                <label for="cfgApiModel" data-i18n="labelApiModel"></label>
+                <input id="cfgApiModel" name="apiModel" placeholder="gpt-5 / claude-sonnet / gemini-2.5-pro" />
+              </div>
+              <div class="field-block" style="grid-column: 1 / -1;">
+                <label for="cfgApiKey" data-i18n="labelApiKey"></label>
+                <input id="cfgApiKey" name="apiKey" type="password" autocomplete="off" />
+                <span id="apiKeyStatusHint" class="field-hint"></span>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" id="testAiBtn" class="btn btn-secondary btn-sm" data-i18n="btnTestAi"></button>
+              <span id="testAiResult" class="field-hint"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 个人收纳盒数据与 Git 同步 -->
+        <div class="detail-section">
+          <h3 data-i18n="secGitSettings"></h3>
+          <div class="install-box">
+            <div class="form-grid">
+              <div class="field-block">
+                <label for="cfgDataDir" data-i18n="labelDataDir"></label>
+                <input id="cfgDataDir" name="dataDir" />
+              </div>
+              <div class="field-block">
+                <label for="cfgGitBranch" data-i18n="labelGitBranch"></label>
+                <input id="cfgGitBranch" name="gitBranch" placeholder="main" />
+              </div>
+            </div>
+
+            <div class="field-block">
+              <label for="cfgGitRemote" data-i18n="labelGitRemote"></label>
+              <input id="cfgGitRemote" name="gitRemote" placeholder="https://github.com/your-name/my-ai-toolbox-data.git" />
+            </div>
+
+            <div class="form-grid">
+              <div class="field-block">
+                <label for="cfgGitSyncMode" data-i18n="labelGitSyncMode"></label>
+                <select id="cfgGitSyncMode" name="gitSyncMode">
+                  <option value="pr" data-i18n="syncModePr"></option>
+                  <option value="direct" data-i18n="syncModeDirect"></option>
+                </select>
+              </div>
+              <div class="field-block">
+                <label for="cfgWorkspaceDirs" data-i18n="labelWorkspaceDirs"></label>
+                <input id="cfgWorkspaceDirs" name="workspaceDirs" placeholder="~/Workspace, ~/Projects" />
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" id="bindGitBtn" class="btn btn-secondary btn-sm" data-i18n="btnGitBind"></button>
+              <button type="button" id="pullGitBtn" class="btn btn-secondary btn-sm" data-i18n="btnGitPull"></button>
+              <button type="button" id="pushGitBtn" class="btn btn-secondary btn-sm" data-i18n="btnGitPush"></button>
+            </div>
+            <span id="gitActionResult" class="field-hint"></span>
+          </div>
+        </div>
+
+        <div id="settingsError" class="error-banner hidden" role="alert"></div>
+
+        <div class="dialog-footer">
+          <span class="footer-scope-note" id="configPathHint"></span>
+          <div style="display:flex;gap:10px;">
+            <button type="button" class="btn btn-secondary" id="cancelSettingsBtn" data-i18n="btnCancel"></button>
+            <button type="submit" class="btn btn-primary" data-i18n="btnSaveSettings"></button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

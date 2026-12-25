@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { buildShellEnv, shellQuote } from './shell.mjs';
 import {
-  buildShellEnv,
   discoverOrcaBots,
   detectToolStatus,
   getToolById,
@@ -10,12 +10,7 @@ import {
   saveLocalState,
 } from './registry.mjs';
 
-/**
- * POSIX 单引号安全转义，防止路径中的空格或特殊字符被 Shell 误解析
- */
-export function shellQuote(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
+export { shellQuote };
 
 /**
  * 解析目标安装命令与实际安装位置
@@ -23,36 +18,36 @@ export function shellQuote(value) {
 export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
   const tool = getToolById(toolId);
   if (!tool) {
-    throw new Error(`未找到已注册工具：${toolId}`);
+    throw new Error(`Tool not found: ${toolId}`);
   }
   const targets = tool.targets || [];
   if (targets.length === 0) {
-    throw new Error(`工具 ${toolId} 尚未配置安装配方`);
+    throw new Error(`No install recipe configured for ${toolId}`);
   }
 
   const target = targetId ? targets.find((t) => t.id === targetId) : targets[0];
   if (!target) {
-    throw new Error(`工具 ${toolId} 不存在安装目标：${targetId}`);
+    throw new Error(`Install recipe not found: ${targetId}`);
   }
 
   let command = target.installCmd;
   let locationPath = 'global';
-  let locationLabel = '本机全局';
+  let locationLabel = 'global';
 
   if (target.scope === 'project') {
     if (!projectDir) {
-      throw new Error(`安装目标「${target.label}」需要指定项目目录（--dir <路径>）`);
+      throw new Error(`Target "${target.label}" requires a project directory (--dir <path>).`);
     }
     const resolvedDir = path.resolve(projectDir);
     if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
-      throw new Error(`项目目录不存在：${resolvedDir}`);
+      throw new Error(`Project directory does not exist: ${resolvedDir}`);
     }
     command = command.replaceAll('{{TARGET_DIR}}', shellQuote(resolvedDir));
     locationPath = resolvedDir;
-    locationLabel = `项目:${path.basename(resolvedDir)}`;
+    locationLabel = `Project:${path.basename(resolvedDir)}`;
   } else if (target.scope === 'bot') {
     if (!botName) {
-      throw new Error(`安装目标「${target.label}」需要指定 Orca Bot 名称（--bot <名称>）`);
+      throw new Error(`Target "${target.label}" requires an Orca Bot name (--bot <name>).`);
     }
     const bots = discoverOrcaBots();
     const normalized = botName.trim().toLowerCase();
@@ -61,7 +56,7 @@ export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
     );
     if (!bot) {
       throw new Error(
-        `未找到 Orca Bot「${botName}」，可选：${bots.map((b) => b.name).join(', ')}`
+        `Orca Bot not found: "${botName}". Available: ${bots.map((b) => b.name).join(', ')}`
       );
     }
     command = command
@@ -95,7 +90,7 @@ export function runInstall({ toolId, targetId, projectDir, botName, dryRun = fal
       target: plan.target,
       locationPath: plan.locationPath,
       locationLabel: plan.locationLabel,
-      output: `[Dry Run] 将执行命令：\n${plan.command}`,
+      output: `[Dry Run]\n${plan.command}`,
       status: detectToolStatus(plan.tool),
     });
   }
@@ -125,7 +120,7 @@ export function runInstall({ toolId, targetId, projectDir, botName, dryRun = fal
         target: plan.target,
         locationPath: plan.locationPath,
         locationLabel: plan.locationLabel,
-        output: `${output}\n执行异常: ${err.message}`.trim(),
+        output: `${output}\nError: ${err.message}`.trim(),
         status: detectToolStatus(plan.tool),
       });
     });
