@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expandHome, getDataPaths, loadConfig } from './config.mjs';
+import {
+  expandHome,
+  getDataPaths,
+  loadConfig,
+  loadLocalSkillPaths,
+  saveLocalSkillPath,
+} from './config.mjs';
 import { getToolById, saveTool } from './registry.mjs';
 import { syncDataReadme } from './docs.mjs';
 import { syncRouterFile, syncSharedSkillSymlinks } from './router.mjs';
@@ -51,6 +57,53 @@ function parseFrontmatter(content) {
 }
 
 /**
+ * 原子复制目录到目标托管位置（先拷到临时目录并校验，再替换旧版，绝不先删后拷）
+ */
+function atomicCopyDir(sourceDir, destDir) {
+  const realSrc = fs.realpathSync(sourceDir);
+  let realDest = null;
+  try {
+    realDest = fs.realpathSync(destDir);
+  } catch {
+    realDest = null;
+  }
+  if (realDest && realDest === realSrc) {
+    return;
+  }
+
+  fs.mkdirSync(path.dirname(destDir), { recursive: true });
+  const stageDir = `${destDir}.stage-${process.pid}-${Date.now()}`;
+  const backupDir = `${destDir}.bak-${process.pid}-${Date.now()}`;
+
+  try {
+    fs.cpSync(realSrc, stageDir, { recursive: true, dereference: true });
+    if (!fs.existsSync(path.join(stageDir, 'SKILL.md'))) {
+      throw new Error('复制校验失败：暂存目录缺少 SKILL.md');
+    }
+
+    const hadDest = fs.existsSync(destDir);
+    if (hadDest) {
+      fs.renameSync(destDir, backupDir);
+    }
+    try {
+      fs.renameSync(stageDir, destDir);
+    } catch (swapErr) {
+      if (hadDest && fs.existsSync(backupDir) && !fs.existsSync(destDir)) {
+        fs.renameSync(backupDir, destDir);
+      }
+      throw swapErr;
+    }
+    if (hadDest && fs.existsSync(backupDir)) {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    }
+  } finally {
+    if (fs.existsSync(stageDir)) {
+      fs.rmSync(stageDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
  * 扫描并解析本机自建 Skill 目录（包含 SKILL.md）
  */
 export function inspectLocalSkill(inputPath) {
@@ -62,7 +115,7 @@ export function inspectLocalSkill(inputPath) {
     throw new Error(`路径不存在：${raw}`);
   }
   const stat = fs.statSync(raw);
-  const skillDir = stat.isDirectory() ? raw : path.dirname(raw);
+  const skillDir = fs.realpathSync(stat.isDirectory() ? raw : path.dirname(raw));
   const skillMdPath = path.join(skillDir, 'SKILL.md');
   if (!fs.existsSync(skillMdPath)) {
     throw new Error(`目录下未找到 SKILL.md：${skillDir}`);
@@ -75,20 +128,17 @@ export function inspectLocalSkill(inputPath) {
   const slugId = rawName
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'custom-skill';
+    .replace(/^-+|-+$/g, '') || `skill-${Date.now().toString(36)}`;
 
-  // 从正文首行提取补充简介
   const firstHeading = (body.match(/^#\s+(.+)$/m) || [])[1]?.trim() || rawName;
   const description = meta.description || firstHeading || `Local custom skill (${folderName})`;
   const version = meta.version || '';
-
-  // 列出辅助文件（scripts / references）
   const files = fs.readdirSync(skillDir).filter((f) => !f.startsWith('.'));
   const hasScripts = files.includes('scripts');
 
   return {
     id: slugId,
-    skillName: folderName,
+    skillName: slugId,
     name: rawName,
     type: 'skill',
     sourceType: 'local',
@@ -102,25 +152,28 @@ export function inspectLocalSkill(inputPath) {
     triggers: [...new Set([rawName, folderName].filter(Boolean))],
     applicableTo: ['ade'],
     canEmbedInProject: false,
-    projectIntegrationNote: `本机自建共享技能（单源共用，不重复拷贝到各个项目）。唯一源文件：${skillMdPath}`,
+    projectIntegrationNote: '本机自建共享技能（单源共用，通过软链共享给本机 AI 客户端，不重复拷贝到项目）。',
     files,
     alreadyRegistered: Boolean(getToolById(slugId)),
     i18n: {
       en: {
         category: 'Custom Local Skill',
         summary: description,
-        projectIntegrationNote: `Local shared custom skill (single source of truth, symlinked to all local AI clients). Source: ${skillMdPath}`,
+        projectIntegrationNote: 'Local shared custom skill (single source of truth, symlinked to all local AI clients).',
       },
     },
   };
 }
 
 /**
- * 将本地自建 Skill 注册到工具箱，并按所选模式（link 软链原目录 / copy 托管到共享库）全局挂接
+ * 将本地自建 Skill 注册到工具箱：
+ * - 先校验 ID 合法性、保留名与冲突，再执行任何文件操作（P0.2 防数据丢失）
+ * - copy 模式采用稳定 ID 独立目录 + 原子暂存切换（绝不先删后拷）
+ * - 本机路径写入 ~/.ai-toolbox/local-paths.json，跨设备 JSON 清单不含绝对本机路径（P1.6）
  */
 export function registerLocalSkill({
   sourcePath,
-  storageMode = 'link', // 'link'（引用原目录，改源码全局同步）| 'copy'（托管进 ~/.ai-toolbox/store/skills）
+  storageMode = 'link',
   id,
   name,
   category,
@@ -128,20 +181,41 @@ export function registerLocalSkill({
   triggers,
   tags,
   notes,
+  overwrite = false,
 }, cfg = loadConfig()) {
   const inspected = inspectLocalSkill(sourcePath);
   const finalId = String(id || inspected.id).trim().toLowerCase();
-  const skillName = inspected.skillName || finalId;
-  const { storeSkillsDir } = getDataPaths(cfg);
 
-  let effectiveLocalPath = inspected.localPath;
-  if (storageMode === 'copy') {
-    const destDir = path.join(storeSkillsDir, skillName);
-    fs.mkdirSync(storeSkillsDir, { recursive: true });
-    if (path.resolve(destDir) !== path.resolve(inspected.localPath)) {
-      fs.rmSync(destDir, { recursive: true, force: true });
-      fs.cpSync(inspected.localPath, destDir, { recursive: true });
+  if (!finalId || !/^[a-z0-9-]+$/.test(finalId)) {
+    throw new Error('工具 ID 必填，且只能包含小写字母、数字和连字符 (-)');
+  }
+  if (finalId === 'ai-toolbox') {
+    throw new Error('ai-toolbox 为工具箱内置保留名称，请改用其他 ID。');
+  }
+
+  // 防静默覆盖不同来源的已有卡片（P1.16）
+  const existing = getToolById(finalId, cfg);
+  if (existing && !overwrite) {
+    const localMap = loadLocalSkillPaths();
+    const existingSrc = localMap[finalId] || existing.localPath || '';
+    const sameSource =
+      existing.sourceType === 'local' &&
+      existingSrc &&
+      fs.existsSync(existingSrc) &&
+      fs.realpathSync(existingSrc) === inspected.localPath;
+    if (!sameSource) {
+      const err = new Error(`ID "${finalId}" 已存在且来源不同，请更换 ID 或显式确认更新。`);
+      err.statusCode = 409;
+      throw err;
     }
+  }
+
+  const { storeSkillsDir } = getDataPaths(cfg);
+  let effectiveLocalPath = inspected.localPath;
+
+  if (storageMode === 'copy') {
+    const destDir = path.join(storeSkillsDir, finalId);
+    atomicCopyDir(inspected.localPath, destDir);
     effectiveLocalPath = destDir;
   }
 
@@ -158,9 +232,12 @@ export function registerLocalSkill({
         .map((s) => s.trim())
         .filter(Boolean);
 
+  // 本机路径映射保存在 ~/.ai-toolbox/local-paths.json（不污染跨设备同步的数据仓）
+  saveLocalSkillPath(finalId, effectiveLocalPath);
+
   const tool = {
     id: finalId,
-    skillName,
+    skillName: finalId,
     name: String(name || inspected.name).trim(),
     type: 'skill',
     sourceType: 'local',
@@ -169,41 +246,35 @@ export function registerLocalSkill({
     tags: parsedTags.length ? parsedTags : inspected.tags,
     triggers: parsedTriggers.length ? parsedTriggers : inspected.triggers,
     summary: String(summary || inspected.summary).trim(),
-    repo: '',
-    localPath: effectiveLocalPath,
-    latestVersion: inspected.latestVersion || '',
-    addedAt: new Date().toISOString().slice(0, 10),
+    repo: existing?.repo || '',
+    latestVersion: inspected.latestVersion || existing?.latestVersion || '',
+    addedAt: existing?.addedAt || new Date().toISOString().slice(0, 10),
     applicableTo: ['ade'],
     canEmbedInProject: false,
     projectIntegrationNote:
       storageMode === 'copy'
-        ? `已托管到本机统一共享库（${effectiveLocalPath}），所有 AI 客户端通过软链共用同一份。`
-        : `直接引用原目录（${effectiveLocalPath}），修改原文件后本机所有 AI 客户端实时同步。`,
+        ? '已托管到本机统一共享库（~/.ai-toolbox/store/skills），本机所有 AI 客户端通过软链共用同一份。'
+        : '引用本机原始 Skill 目录（路径记录在本机 local-paths.json，不提交远端），修改原文件后全机实时同步。',
     targets: [
       {
         id: 'shared-local-link',
         label: storageMode === 'copy' ? '同步托管共享库软链' : '同步本地源目录共享软链',
         scope: 'shared',
         env: 'ade',
-        installCmd: 'toolbox setup-ai',
+        installCmd: 'toolbox sync-router',
         notes: '本机共用一份源，无需拷贝到每个项目。',
       },
     ],
-    usage: [
-      {
-        title: '查看技能文档路径',
-        command: `toolbox show ${finalId}`,
-      },
-    ],
-    notes: String(notes || '').trim(),
+    usage: [{ title: '查看技能文档路径', command: `toolbox show ${finalId}` }],
+    notes: String(notes ?? existing?.notes ?? '').trim(),
     i18n: {
       en: {
         category: 'Custom Local Skill',
         summary: String(summary || inspected.summary).trim(),
         projectIntegrationNote:
           storageMode === 'copy'
-            ? `Managed in the unified local shared store (${effectiveLocalPath}) and symlinked to all AI clients.`
-            : `Linked directly to original directory (${effectiveLocalPath}); edits take effect immediately across all AI clients.`,
+            ? 'Managed in ~/.ai-toolbox/store/skills and symlinked across local AI clients.'
+            : 'Linked directly to your local skill directory (stored in machine-local mapping, not committed to Git).',
       },
     },
   };
