@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { getDataPaths } from './config.mjs';
-import { buildShellEnv, shellQuote } from './shell.mjs';
+import { buildShellEnv, getPosixShell, redactSensitiveText, shellQuote } from './shell.mjs';
 import {
   discoverOrcaBots,
   detectToolStatus,
@@ -14,8 +15,10 @@ import { syncRouterFile, syncSharedSkillSymlinks } from './router.mjs';
 
 export { shellQuote };
 
+const MAX_OUTPUT_BYTES = 512 * 1024;
+
 /**
- * 解析目标安装命令与实际安装位置
+ * 纯规划函数（零副作用：绝不创建目录，绝不执行外部命令）
  */
 export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
   const tool = getToolById(toolId);
@@ -32,14 +35,17 @@ export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
     throw new Error(`Install recipe not found: ${targetId}`);
   }
 
-  const { storeSkillsDir } = getDataPaths();
-  let command = target.installCmd.replaceAll('{{SHARED_SKILLS_DIR}}', shellQuote(storeSkillsDir));
+  const { dataDir, storeSkillsDir } = getDataPaths();
+  let command = String(target.installCmd || '')
+    .replaceAll('"{{SHARED_SKILLS_DIR}}"', '{{SHARED_SKILLS_DIR}}')
+    .replaceAll("'{{SHARED_SKILLS_DIR}}'", '{{SHARED_SKILLS_DIR}}')
+    .replaceAll('{{SHARED_SKILLS_DIR}}', shellQuote(storeSkillsDir));
+
   let locationPath = target.scope === 'shared' ? storeSkillsDir : 'global';
   let locationLabel = target.scope === 'shared' ? 'shared' : 'global';
+  let workingDir = target.scope === 'shared' ? storeSkillsDir : os.homedir();
 
-  if (target.scope === 'shared') {
-    fs.mkdirSync(storeSkillsDir, { recursive: true });
-  } else if (target.scope === 'project') {
+  if (target.scope === 'project') {
     if (!projectDir) {
       throw new Error(`Target "${target.label}" requires a project directory (--dir <path>).`);
     }
@@ -53,6 +59,7 @@ export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
       .replaceAll('{{TARGET_DIR}}', shellQuote(resolvedDir));
     locationPath = resolvedDir;
     locationLabel = `Project:${path.basename(resolvedDir)}`;
+    workingDir = resolvedDir;
   } else if (target.scope === 'bot') {
     if (!botName) {
       throw new Error(`Target "${target.label}" requires an Orca Bot name (--bot <name>).`);
@@ -73,6 +80,7 @@ export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
       .replaceAll('{{BOT_NAME}}', shellQuote(bot.name));
     locationPath = bot.skillsDir;
     locationLabel = `Bot:${bot.name}`;
+    workingDir = bot.homeDir;
   }
 
   return {
@@ -81,11 +89,14 @@ export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
     command,
     locationPath,
     locationLabel,
+    workingDir,
+    dataDir,
+    storeSkillsDir,
   };
 }
 
 /**
- * 执行一键安装（支持 dryRun 预演与实时日志回调）
+ * 执行一键安装（严格隔离 dryRun 零副作用、明确 cwd、限制输出上限、安全收尾与路由刷新）
  */
 export function runInstall({ toolId, targetId, projectDir, botName, dryRun = false, onLog }) {
   const plan = resolveInstallPlan({ toolId, targetId, projectDir, botName });
@@ -96,31 +107,50 @@ export function runInstall({ toolId, targetId, projectDir, botName, dryRun = fal
       dryRun: true,
       command: plan.command,
       target: plan.target,
+      workingDir: plan.workingDir,
       locationPath: plan.locationPath,
       locationLabel: plan.locationLabel,
-      output: `[Dry Run]\n${plan.command}`,
-      status: detectToolStatus(plan.tool),
+      output: `[Dry Run]\nWorking Dir: ${plan.workingDir}\nCommand:\n${plan.command}`,
     });
   }
 
+  if (plan.target.scope === 'shared') {
+    fs.mkdirSync(plan.storeSkillsDir, { recursive: true });
+  }
+  const safeCwd = fs.existsSync(plan.workingDir) ? plan.workingDir : os.homedir();
+
   return new Promise((resolve) => {
-    const child = spawn('/bin/zsh', ['-c', plan.command], {
+    let settled = false;
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      resolve(payload);
+    };
+
+    const child = spawn(getPosixShell(), ['-c', plan.command], {
+      cwd: safeCwd,
       env: buildShellEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     let output = '';
+    let truncated = false;
     const append = (chunk) => {
       const text = chunk.toString('utf8');
-      output += text;
       if (typeof onLog === 'function') onLog(text);
+      if (output.length < MAX_OUTPUT_BYTES) {
+        output += text.slice(0, MAX_OUTPUT_BYTES - output.length);
+      } else if (!truncated) {
+        truncated = true;
+        output += '\n... [output truncated at 512KB]';
+      }
     };
 
     child.stdout.on('data', append);
     child.stderr.on('data', append);
 
     child.on('error', (err) => {
-      resolve({
+      finish({
         ok: false,
         dryRun: false,
         exitCode: -1,
@@ -128,42 +158,48 @@ export function runInstall({ toolId, targetId, projectDir, botName, dryRun = fal
         target: plan.target,
         locationPath: plan.locationPath,
         locationLabel: plan.locationLabel,
-        output: `${output}\nError: ${err.message}`.trim(),
+        output: redactSensitiveText(`${output}\nError: ${err.message}`).trim(),
         status: detectToolStatus(plan.tool),
       });
     });
 
     child.on('close', (code) => {
       const ok = code === 0;
+      const warnings = [];
       if (ok) {
-        const state = loadLocalState();
-        const filtered = state.installs.filter(
-          (item) =>
-            !(
-              item.toolId === plan.tool.id &&
-              item.targetId === plan.target.id &&
-              item.locationPath === plan.locationPath
-            )
-        );
-        filtered.unshift({
-          toolId: plan.tool.id,
-          targetId: plan.target.id,
-          scope: plan.target.scope,
-          locationPath: plan.locationPath,
-          locationLabel: plan.locationLabel,
-          installedVersion: plan.tool.latestVersion || '',
-          installedAt: new Date().toISOString(),
-        });
-        saveLocalState({ installs: filtered });
-        // 每次安装成功后自动同步共享 Skill 软链并刷新路由表 ~/.ai-toolbox/ROUTER.md
+        try {
+          const state = loadLocalState();
+          const filtered = state.installs.filter(
+            (item) =>
+              !(
+                item.toolId === plan.tool.id &&
+                item.targetId === plan.target.id &&
+                item.locationPath === plan.locationPath &&
+                (!item.dataDir || item.dataDir === plan.dataDir)
+              )
+          );
+          filtered.unshift({
+            dataDir: plan.dataDir,
+            toolId: plan.tool.id,
+            targetId: plan.target.id,
+            scope: plan.target.scope,
+            locationPath: plan.locationPath,
+            locationLabel: plan.locationLabel,
+            installedVersion: plan.tool.latestVersion || '',
+            installedAt: new Date().toISOString(),
+          });
+          saveLocalState({ installs: filtered });
+        } catch (err) {
+          warnings.push(`State save warning: ${err.message}`);
+        }
         try {
           syncSharedSkillSymlinks();
           syncRouterFile();
-        } catch {
-          // 不阻断主安装返回
+        } catch (err) {
+          warnings.push(`Router sync warning: ${err.message}`);
         }
       }
-      resolve({
+      finish({
         ok,
         dryRun: false,
         exitCode: code,
@@ -171,7 +207,8 @@ export function runInstall({ toolId, targetId, projectDir, botName, dryRun = fal
         target: plan.target,
         locationPath: plan.locationPath,
         locationLabel: plan.locationLabel,
-        output: output.trim(),
+        output: redactSensitiveText(output).trim(),
+        warnings,
         status: detectToolStatus(plan.tool),
       });
     });

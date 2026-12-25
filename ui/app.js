@@ -3,22 +3,77 @@ const state = {
   tools: [],
   projects: [],
   bots: [],
-  git: { initialized: false, dirty: false, changedCount: 0, remoteUrl: '', branch: '' },
+  git: {
+    initialized: false,
+    dirty: false,
+    changedCount: 0,
+    aheadCount: 0,
+    needsPush: false,
+    remoteUrl: '',
+    remoteMatchesConfig: true,
+    branch: '',
+    error: null,
+  },
   config: null,
   availableClis: [],
   parsedTool: null,
   addSourceMode: 'github', // 'github' | 'local'
   parseRunning: false,
+  parseSeq: 0,
   parseElapsed: '00:00',
   filter: 'all',
   typeFilter: 'all',
   query: '',
   activeToolId: null,
+  hasAppliedConfigLang: false,
 };
 
 const params = new URLSearchParams(window.location.search);
 if (params.get('embed') === '1') {
   document.body.classList.add('embed-mode');
+}
+
+function safeStorageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch {
+    // 禁用存储的 sandboxed iframe 静默跳过（P2.5）
+  }
+}
+
+function getSessionToken() {
+  return document.querySelector('meta[name="toolbox-token"]')?.getAttribute('content') || '';
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const token = getSessionToken();
+  if (token) {
+    headers.set('X-Toolbox-Token', token);
+  }
+  return fetch(url, { ...options, headers });
+}
+
+function safeHttpUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    // ignore
+  }
+  return '';
 }
 
 function t(key, vars = {}) {
@@ -42,14 +97,12 @@ function getTypeLabel(type) {
   return t(map[type] || type);
 }
 
-function applyLanguage(lang) {
+function applyLanguage(lang, persist = true) {
   state.lang = lang === 'en' ? 'en' : 'zh-CN';
   document.documentElement.lang = state.lang;
   document.title = t('pageTitle');
-  try {
-    localStorage.setItem('ai-toolbox-lang', state.lang);
-  } catch {
-    // ignore
+  if (persist) {
+    safeStorageSet('ai-toolbox-lang', state.lang);
   }
 
   document.querySelectorAll('[data-i18n]').forEach((el) => {
@@ -71,25 +124,24 @@ function applyLanguage(lang) {
   const apiHint = document.getElementById('apiHintText');
   if (apiHint) apiHint.textContent = t('apiHint');
 
-  applyTheme(document.documentElement.getAttribute('data-theme') || 'dark');
+  applyTheme(document.documentElement.getAttribute('data-theme') || 'dark', false);
   renderGitSyncBadge();
   renderCards();
   if (state.activeToolId) {
     const tool = state.tools.find((item) => item.id === state.activeToolId);
-    if (tool) renderDetailDrawer(tool);
+    if (tool) renderDetailDrawer(tool, true);
   }
   if (state.parsedTool) {
     renderParsedPreview(state.parsedTool);
   }
+  updateTopbarAddButton();
 }
 
-function applyTheme(theme) {
+function applyTheme(theme, persist = true) {
   const next = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', next);
-  try {
-    localStorage.setItem('ai-toolbox-theme', next);
-  } catch {
-    // ignore
+  if (persist) {
+    safeStorageSet('ai-toolbox-theme', next);
   }
   const sun = document.querySelector('.icon-sun');
   const moon = document.querySelector('.icon-moon');
@@ -108,6 +160,31 @@ function normalizeVersionTag(raw) {
   return m ? `v${m[1]}` : s;
 }
 
+/**
+ * 按 SemVer 数值顺序比较 latest 是否严格大于 installed（P1.22）
+ */
+function isNewerVersion(latestRaw, installedRaw) {
+  const parse = (raw) => {
+    const m = String(raw || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
+    if (!m) return null;
+    return {
+      major: Number(m[1]),
+      minor: Number(m[2]),
+      patch: Number(m[3]),
+      pre: m[4] || '',
+    };
+  };
+  const a = parse(latestRaw);
+  const b = parse(installedRaw);
+  if (!a || !b) return false;
+  if (a.major !== b.major) return a.major > b.major;
+  if (a.minor !== b.minor) return a.minor > b.minor;
+  if (a.patch !== b.patch) return a.patch > b.patch;
+  if (b.pre && !a.pre) return true;
+  if (!b.pre && a.pre) return false;
+  return a.pre > b.pre;
+}
+
 function escapeHtml(str) {
   return String(str || '')
     .replaceAll('&', '&amp;')
@@ -116,7 +193,6 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
-// 按当前界面语言读取工具卡片字段（优先读取 tool.i18n[lang]，缺失时平滑回退默认字段）
 function pickToolText(tool, field) {
   return tool?.i18n?.[state.lang]?.[field] || tool?.[field] || '';
 }
@@ -168,19 +244,57 @@ function summarizeInstalledLocations(tool) {
 async function loadData() {
   const statusEl = document.getElementById('resultsStatus');
   statusEl.textContent = t('loadingStatus');
-  const res = await fetch('/api/tools');
-  const data = await res.json();
-  state.tools = data.tools || [];
-  state.projects = data.projects || [];
-  state.bots = data.bots || [];
-  state.git = data.git || state.git;
-  state.config = data.config || state.config;
-  renderGitSyncBadge();
-  renderStats();
-  renderCards();
-  if (state.activeToolId) {
-    const updated = state.tools.find((item) => item.id === state.activeToolId);
-    if (updated) renderDetailDrawer(updated);
+  try {
+    const res = await apiFetch('/api/tools');
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    state.tools = data.tools || [];
+    state.projects = data.projects || [];
+    state.bots = data.bots || [];
+    if (data.git) state.git = data.git;
+    if (data.config) state.config = data.config;
+
+    // 首次加载时若 URL 与本地存储均未指定语言，按本机 config.language 初始化（P2.5）
+    if (!state.hasAppliedConfigLang) {
+      state.hasAppliedConfigLang = true;
+      if (!params.get('lang') && !safeStorageGet('ai-toolbox-lang') && state.config?.language) {
+        if (state.config.language !== state.lang) {
+          applyLanguage(state.config.language, false);
+        }
+      }
+    }
+
+    if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+      showToast({
+        message:
+          state.lang === 'en'
+            ? `Skipped ${data.warnings.length} invalid tool manifest file(s).`
+            : `已隔离 ${data.warnings.length} 个损坏的工具清单文件（其余工具不受影响）`,
+        isError: true,
+        duration: 8000,
+      });
+    }
+
+    renderGitSyncBadge();
+    renderStats();
+    renderCards();
+    if (state.activeToolId) {
+      const updated = state.tools.find((item) => item.id === state.activeToolId);
+      if (updated) renderDetailDrawer(updated, true);
+    }
+  } catch (err) {
+    // 失败时保留上一次成功的数据，不把列表清成空库（P1.17）
+    statusEl.textContent = t('resultsCount', {
+      shown: getFilteredTools().length,
+      total: state.tools.length,
+    });
+    showToast({
+      message: t('errLoadFailed', { err: err.message || 'Network error' }),
+      isError: true,
+      duration: 8000,
+    });
   }
 }
 
@@ -189,11 +303,20 @@ function renderGitSyncBadge() {
   const label = document.getElementById('gitSyncLabel');
   if (!btn || !label) return;
   btn.classList.remove('is-dirty', 'is-clean');
-  if (!state.git?.remoteUrl) {
+  if (state.git?.error) {
+    btn.classList.add('is-dirty');
+    label.textContent = t('syncError');
+  } else if (!state.git?.remoteUrl && !state.git?.configuredRemote) {
     label.textContent = t('syncNotConfigured');
+  } else if (state.git?.remoteMatchesConfig === false) {
+    btn.classList.add('is-dirty');
+    label.textContent = t('syncMismatch');
   } else if (state.git?.dirty) {
     btn.classList.add('is-dirty');
     label.textContent = t('syncDirty', { n: state.git.changedCount || 1 });
+  } else if (state.git?.aheadCount > 0) {
+    btn.classList.add('is-dirty');
+    label.textContent = t('syncAhead', { n: state.git.aheadCount });
   } else {
     btn.classList.add('is-clean');
     label.textContent = t('syncClean');
@@ -230,12 +353,14 @@ function getFilteredTools() {
     const hay = [
       tool.id,
       tool.name,
+      tool.type,
       tool.category,
       tool.summary,
       tool.notes,
       tool.projectIntegrationNote,
       tool.businessIntegration?.summary,
       ...i18nChunks,
+      ...(tool.triggers || []),
       ...(tool.tags || []),
     ]
       .filter(Boolean)
@@ -266,7 +391,7 @@ function renderCards() {
       const locations = summarizeInstalledLocations(tool);
       const shortVersion = normalizeVersionTag(tool.status?.version);
       const latestVer = normalizeVersionTag(tool.latestVersion);
-      const hasUpdate = isInstalled && shortVersion && latestVer && shortVersion !== latestVer;
+      const hasUpdate = isInstalled && shortVersion && latestVer && isNewerVersion(latestVer, shortVersion);
       const statusText = isInstalled
         ? shortVersion
           ? `${t('statusInstalled')} ${shortVersion}`
@@ -301,6 +426,7 @@ function renderCards() {
 
       const categoryText = pickToolText(tool, 'category');
       const summaryText = pickToolText(tool, 'summary');
+      const hasRecipes = (tool.targets || []).length > 0;
       const metaParts = [
         latestVer,
         tool.license || t('openSource'),
@@ -340,13 +466,17 @@ function renderCards() {
             <span class="card-meta">${escapeHtml(metaParts.join(' · '))}</span>
             <div class="card-actions">
               <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}" data-focus="top">${escapeHtml(t('btnDetail'))}</button>
-              <button type="button" class="btn ${isInstalled ? 'btn-secondary' : 'btn-primary'} btn-sm" data-open="${escapeHtml(tool.id)}" data-focus="workbench">${escapeHtml(
-                !isInstalled
-                  ? t('btnInstall')
-                  : (tool.targets || []).some((tgt) => tgt.scope === 'project' || tgt.scope === 'bot')
-                    ? t('btnInstallMore')
-                    : t('btnManageInstall')
-              )}</button>
+              ${
+                hasRecipes
+                  ? `<button type="button" class="btn ${isInstalled ? 'btn-secondary' : 'btn-primary'} btn-sm" data-open="${escapeHtml(tool.id)}" data-focus="workbench">${escapeHtml(
+                      !isInstalled
+                        ? t('btnInstall')
+                        : (tool.targets || []).some((tgt) => tgt.scope === 'project' || tgt.scope === 'bot')
+                          ? t('btnInstallMore')
+                          : t('btnManageInstall')
+                    )}</button>`
+                  : ''
+              }
             </div>
           </div>
         </article>
@@ -364,7 +494,7 @@ function renderCards() {
 
 function openDetailDrawer(tool, focusWorkbench = false) {
   state.activeToolId = tool.id;
-  renderDetailDrawer(tool);
+  renderDetailDrawer(tool, false);
   document.getElementById('detailModal').classList.remove('hidden');
   if (focusWorkbench) {
     requestAnimationFrame(() => {
@@ -381,7 +511,26 @@ function closeDetailDrawer() {
   document.getElementById('detailModal').classList.add('hidden');
 }
 
-function renderDetailDrawer(tool) {
+function renderDetailDrawer(tool, preserveWorkbench = false) {
+  // 刷新状态时保留工作台当前选中配方、目标和终端输出，避免 AI 建议或安装日志被清空（P1.15）
+  let savedWorkbench = null;
+  if (preserveWorkbench && state.activeToolId === tool.id) {
+    const prevTerm = document.getElementById('installTerminal');
+    const prevTarget = document.getElementById('installTargetSelect');
+    const prevProject = document.getElementById('installProjectSelect');
+    const prevBot = document.getElementById('installBotSelect');
+    if (prevTerm) {
+      savedWorkbench = {
+        termText: prevTerm.textContent,
+        termHidden: prevTerm.classList.contains('hidden'),
+        termError: prevTerm.classList.contains('is-error'),
+        targetVal: prevTarget?.value || '',
+        projectVal: prevProject?.value || '',
+        botVal: prevBot?.value || '',
+      };
+    }
+  }
+
   const isInstalled = Boolean(tool.status?.installed);
   document.getElementById('detailTitle').textContent = tool.name;
   document.getElementById('detailBadges').innerHTML = `
@@ -444,30 +593,15 @@ function renderDetailDrawer(tool) {
 
   const installedVer = normalizeVersionTag(tool.status?.version);
   const latestVer = normalizeVersionTag(tool.latestVersion);
-  document.getElementById('detailBody').innerHTML = `
-    <div class="detail-section">
-      <h3>${escapeHtml(t('secOverview'))}</h3>
-      <p>${escapeHtml(summaryText)}</p>
-      <p style="margin-top:10px;font-size:12.5px;color:var(--color-muted-foreground);">
-        ${escapeHtml(t('labelRepo'))}<a class="detail-link" href="${escapeHtml(tool.repo)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>
-        ${latestVer ? ` · ${escapeHtml(t('labelLatestVer'))}<code>${escapeHtml(latestVer)}</code>` : ''}
-        ${installedVer ? ` · ${escapeHtml(t('labelInstalledVer'))}<code>${escapeHtml(installedVer)}</code>` : ''}
-        ${tool.license ? ` · ${escapeHtml(t('labelLicense'))}${escapeHtml(tool.license)}` : ''}
-      </p>
-    </div>
+  const safeRepoHref = safeHttpUrl(tool.repo);
+  const repoHtml = safeRepoHref
+    ? `${escapeHtml(t('labelRepo'))}<a class="detail-link" href="${escapeHtml(safeRepoHref)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>`
+    : tool.repo
+      ? `${escapeHtml(t('labelRepo'))}<code>${escapeHtml(tool.repo)}</code>`
+      : '';
 
-    <div class="detail-section">
-      <h3>${escapeHtml(t('secIntegration'))}</h3>
-      <p>${escapeHtml(integrationText || t('noNote'))}</p>
-      ${
-        bizSummaryText
-          ? `<p style="margin-top:10px;"><strong>${escapeHtml(t('labelBizIntegration'))}</strong>${escapeHtml(bizSummaryText)}</p>`
-          : ''
-      }
-    </div>
-
-    <div class="detail-section" id="workbenchSection">
-      <h3>${escapeHtml(t('secWorkbench'))}</h3>
+  const workbenchHtml = targets.length
+    ? `
       <div class="recipe-status-list">${recipeStatusHtml}</div>
       <div class="install-box">
         <div class="install-controls">
@@ -492,106 +626,149 @@ function renderDetailDrawer(tool) {
         </div>
         <pre id="installTerminal" class="terminal-output hidden" aria-live="polite"></pre>
       </div>
+    `
+    : `<p style="font-size:13px;color:var(--color-muted-foreground);">${escapeHtml(t('noRecipesBookmark'))}</p>`;
+
+  document.getElementById('detailBody').innerHTML = `
+    <div class="detail-section">
+      <h3>${escapeHtml(t('secOverview'))}</h3>
+      <p>${escapeHtml(summaryText)}</p>
+      <p style="margin-top:10px;font-size:12.5px;color:var(--color-muted-foreground);">
+        ${repoHtml}
+        ${latestVer ? ` · ${escapeHtml(t('labelLatestVer'))}<code>${escapeHtml(latestVer)}</code>` : ''}
+        ${installedVer ? ` · ${escapeHtml(t('labelInstalledVer'))}<code>${escapeHtml(installedVer)}</code>` : ''}
+        ${tool.license ? ` · ${escapeHtml(t('labelLicense'))}${escapeHtml(tool.license)}` : ''}
+      </p>
+    </div>
+
+    <div class="detail-section">
+      <h3>${escapeHtml(t('secIntegration'))}</h3>
+      <p>${escapeHtml(integrationText || t('noNote'))}</p>
+      ${
+        bizSummaryText
+          ? `<p style="margin-top:10px;"><strong>${escapeHtml(t('labelBizIntegration'))}</strong>${escapeHtml(bizSummaryText)}</p>`
+          : ''
+      }
+    </div>
+
+    <div class="detail-section" id="workbenchSection">
+      <h3>${escapeHtml(t('secWorkbench'))}</h3>
+      ${workbenchHtml}
     </div>
 
     ${usageHtml ? `<div class="detail-section"><h3>${escapeHtml(t('secUsage'))}</h3>${usageHtml}</div>` : ''}
     ${notesText ? `<div class="detail-section"><h3>${escapeHtml(t('secNotes'))}</h3><p>${escapeHtml(notesText)}</p></div>` : ''}
   `;
 
-  const targetSel = document.getElementById('installTargetSelect');
-  const projWrap = document.getElementById('installProjectWrap');
-  const projSel = document.getElementById('installProjectSelect');
-  const botWrap = document.getElementById('installBotWrap');
-  const botSel = document.getElementById('installBotSelect');
-  const notesHint = document.getElementById('targetNotesHint');
-  const term = document.getElementById('installTerminal');
-  let lastErrorOutput = '';
+  if (targets.length) {
+    const targetSel = document.getElementById('installTargetSelect');
+    const projWrap = document.getElementById('installProjectWrap');
+    const projSel = document.getElementById('installProjectSelect');
+    const botWrap = document.getElementById('installBotWrap');
+    const botSel = document.getElementById('installBotSelect');
+    const notesHint = document.getElementById('targetNotesHint');
+    const term = document.getElementById('installTerminal');
+    let lastErrorOutput = '';
 
-  function syncTargetScopeUI() {
-    const selected = targets.find((x) => x.id === targetSel.value);
-    projWrap.classList.toggle('hidden', selected?.scope !== 'project');
-    botWrap.classList.toggle('hidden', selected?.scope !== 'bot');
-    notesHint.textContent = selected ? pickTargetText(tool, selected, 'notes') : '';
-  }
-
-  targetSel.addEventListener('change', syncTargetScopeUI);
-  syncTargetScopeUI();
-
-  async function executeInstall(dryRun) {
-    const selected = targets.find((x) => x.id === targetSel.value);
-    if (!dryRun && selected?.requiresConfirm) {
-      if (!window.confirm(t('confirmHeavyInstall', { label: selected.label }))) return;
+    if (savedWorkbench) {
+      if (savedWorkbench.targetVal && targets.some((x) => x.id === savedWorkbench.targetVal)) {
+        targetSel.value = savedWorkbench.targetVal;
+      }
+      if (savedWorkbench.projectVal) projSel.value = savedWorkbench.projectVal;
+      if (savedWorkbench.botVal) botSel.value = savedWorkbench.botVal;
+      term.textContent = savedWorkbench.termText;
+      term.classList.toggle('hidden', savedWorkbench.termHidden);
+      term.classList.toggle('is-error', savedWorkbench.termError);
     }
-    term.classList.remove('hidden', 'is-error');
-    term.textContent = dryRun ? t('termDryRunLoading') : t('termInstallLoading');
 
-    const payload = {
-      toolId: tool.id,
-      targetId: targetSel.value,
-      projectDir: selected?.scope === 'project' ? projSel.value : undefined,
-      botName: selected?.scope === 'bot' ? botSel.value : undefined,
-      dryRun,
-    };
+    function syncTargetScopeUI() {
+      const selected = targets.find((x) => x.id === targetSel.value);
+      projWrap.classList.toggle('hidden', selected?.scope !== 'project');
+      botWrap.classList.toggle('hidden', selected?.scope !== 'bot');
+      notesHint.textContent = selected ? pickTargetText(tool, selected, 'notes') : '';
+    }
 
-    try {
-      const res = await fetch('/api/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!data.ok) {
+    targetSel.addEventListener('change', syncTargetScopeUI);
+    syncTargetScopeUI();
+
+    async function executeInstall(dryRun) {
+      const selected = targets.find((x) => x.id === targetSel.value);
+      if (!dryRun && selected?.requiresConfirm) {
+        if (!window.confirm(t('confirmHeavyInstall', { label: selected.label }))) return;
+      }
+      term.classList.remove('hidden', 'is-error');
+      term.textContent = dryRun ? t('termDryRunLoading') : t('termInstallLoading');
+
+      const payload = {
+        toolId: tool.id,
+        targetId: targetSel.value,
+        projectDir: selected?.scope === 'project' ? projSel.value : undefined,
+        botName: selected?.scope === 'bot' ? botSel.value : undefined,
+        dryRun,
+      };
+
+      try {
+        const res = await apiFetch('/api/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          term.classList.add('is-error');
+          lastErrorOutput = data.output || data.error || '';
+        } else {
+          lastErrorOutput = '';
+        }
+        term.textContent = data.output || data.error || (data.ok ? 'OK' : 'Failed');
+        if (!dryRun && res.ok && data.ok) {
+          await loadData();
+        }
+      } catch (err) {
         term.classList.add('is-error');
-        lastErrorOutput = data.output || data.error || '';
-      } else {
-        lastErrorOutput = '';
+        lastErrorOutput = err.message;
+        term.textContent = err.message;
       }
-      term.textContent = data.output || data.error || (data.ok ? 'OK' : 'Failed');
-      if (!dryRun && data.ok) {
-        await loadData();
-      }
-    } catch (err) {
-      term.classList.add('is-error');
-      lastErrorOutput = err.message;
-      term.textContent = err.message;
     }
-  }
 
-  async function executeAiInstall() {
-    const selected = targets.find((x) => x.id === targetSel.value);
-    term.classList.remove('hidden', 'is-error');
-    term.textContent = t('termAiInstallLoading');
-    const payload = {
-      toolId: tool.id,
-      targetId: targetSel.value,
-      projectDir: selected?.scope === 'project' ? projSel.value : undefined,
-      botName: selected?.scope === 'bot' ? botSel.value : undefined,
-      errorContext: lastErrorOutput,
-      lang: state.lang,
-    };
-    try {
-      const res = await fetch('/api/ai/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+    async function executeAiInstall() {
+      const selected = targets.find((x) => x.id === targetSel.value);
+      if (!window.confirm(t('confirmAiExternal'))) return;
+      term.classList.remove('hidden', 'is-error');
+      term.textContent = t('termAiInstallLoading');
+      const payload = {
+        toolId: tool.id,
+        targetId: targetSel.value,
+        projectDir: selected?.scope === 'project' ? projSel.value : undefined,
+        botName: selected?.scope === 'bot' ? botSel.value : undefined,
+        errorContext: lastErrorOutput,
+        lang: state.lang,
+      };
+      try {
+        const res = await apiFetch('/api/ai/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          term.classList.add('is-error');
+        }
+        term.textContent = data.output || data.error || 'Done';
+        // 仅在真正执行（CLI 模式）而非 API 纯建议时刷新本机状态，且保留终端输出（P1.15）
+        if (res.ok && data.ok && data.executed !== false) {
+          await loadData();
+        }
+      } catch (err) {
         term.classList.add('is-error');
+        term.textContent = err.message;
       }
-      term.textContent = data.output || data.error || 'Done';
-      if (res.ok && data.ok) {
-        await loadData();
-      }
-    } catch (err) {
-      term.classList.add('is-error');
-      term.textContent = err.message;
     }
-  }
 
-  document.getElementById('dryRunBtn').addEventListener('click', () => executeInstall(true));
-  document.getElementById('runInstallBtn').addEventListener('click', () => executeInstall(false));
-  document.getElementById('aiInstallBtn').addEventListener('click', executeAiInstall);
+    document.getElementById('dryRunBtn').addEventListener('click', () => executeInstall(true));
+    document.getElementById('runInstallBtn').addEventListener('click', () => executeInstall(false));
+    document.getElementById('aiInstallBtn').addEventListener('click', executeAiInstall);
+  }
 
   document.querySelectorAll('.copy-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -620,8 +797,9 @@ function showToast({ message, linkUrl = '', linkLabel = '', isError = false, dur
   if (!banner || !content) return;
   if (toastTimerId) clearTimeout(toastTimerId);
   banner.classList.toggle('is-error', Boolean(isError));
-  const linkHtml = linkUrl
-    ? `<a href="${escapeHtml(linkUrl)}" target="_blank" rel="noreferrer">${escapeHtml(linkLabel || linkUrl)}</a>`
+  const safeHref = safeHttpUrl(linkUrl);
+  const linkHtml = safeHref
+    ? `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noreferrer">${escapeHtml(linkLabel || safeHref)}</a>`
     : '';
   content.innerHTML = `<span>${escapeHtml(message)}</span>${linkHtml}`;
   banner.classList.remove('hidden');
@@ -633,30 +811,38 @@ document.getElementById('closeToastBtn')?.addEventListener('click', () => {
 });
 
 document.getElementById('gitSyncBtn').addEventListener('click', async () => {
-  if (!state.git?.remoteUrl) {
+  if (state.git?.error || !state.git?.remoteUrl || state.git?.remoteMatchesConfig === false) {
     openSettingsModal();
     return;
   }
-  if (!state.git?.dirty) {
+  const pendingCount = (state.git.changedCount || 0) + (state.git.aheadCount || 0);
+  if (!state.git?.needsPush && !state.git?.dirty && !(state.git?.aheadCount > 0)) {
     showToast({ message: t('alertNoChanges') });
     return;
   }
-  if (!window.confirm(t('confirmSyncPrompt', { n: state.git.changedCount || 1 }))) return;
+  if (!window.confirm(t('confirmSyncPrompt', { n: pendingCount || 1 }))) return;
   const label = document.getElementById('gitSyncLabel');
   const prev = label.textContent;
   label.textContent = t('syncPushing');
   try {
-    const res = await fetch('/api/git-sync', { method: 'POST' });
+    const res = await apiFetch('/api/git-sync', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || data.error || 'Sync failed');
     await loadData();
+    if (data.synced === false) {
+      showToast({ message: data.message || t('alertNoChanges') });
+      return;
+    }
     const msg = data.prUrl
       ? t('toastSyncedPr', { branch: data.branch || '' })
-      : t('toastSyncedDirect', { branch: data.branch || 'main' });
+      : data.prError
+        ? `${data.message} (${data.prError})`
+        : t('toastSyncedDirect', { branch: data.branch || 'main' });
     showToast({
       message: msg,
       linkUrl: data.prUrl || '',
       linkLabel: data.prUrl ? `${t('toastOpenPr')}: ${data.prUrl}` : '',
+      isError: Boolean(data.prError),
       duration: 10000,
     });
   } catch (err) {
@@ -721,6 +907,7 @@ const parseStreamStage = document.getElementById('parseStreamStage');
 const parseStreamTimer = document.getElementById('parseStreamTimer');
 const parseStreamLog = document.getElementById('parseStreamLog');
 const toggleStreamLogBtn = document.getElementById('toggleStreamLogBtn');
+const saveToolBtn = document.getElementById('saveToolBtn');
 let streamTimerId = null;
 
 function stopStreamTimer() {
@@ -748,6 +935,9 @@ function updateTopbarAddButton() {
   const cancelBtn = document.getElementById('cancelAddBtn');
   if (cancelBtn) {
     cancelBtn.textContent = state.parseRunning ? t('btnBgRun') : t('btnCancel');
+  }
+  if (saveToolBtn) {
+    saveToolBtn.disabled = state.parseRunning;
   }
 }
 
@@ -785,8 +975,27 @@ document.getElementById('toggleAddMaxBtn').addEventListener('click', () => {
   addDialogBox.classList.toggle('is-maximized');
 });
 
+function invalidateParsedDraft() {
+  state.parseSeq += 1;
+  state.parsedTool = null;
+  renderParsedPreview(null);
+  addForm.elements.id.value = '';
+  addForm.elements.name.value = '';
+  addForm.elements.summary.value = '';
+  addForm.elements.repo.value = '';
+  addForm.elements.tags.value = '';
+  addForm.elements.detectCmd.value = '';
+  addForm.elements.installCmd.value = '';
+}
+
 function setAddSourceMode(mode) {
-  state.addSourceMode = mode === 'local' ? 'local' : 'github';
+  const nextMode = mode === 'local' ? 'local' : 'github';
+  if (state.addSourceMode !== nextMode && !state.parseRunning) {
+    invalidateParsedDraft();
+    const triggersInput = document.getElementById('localTriggersInput');
+    if (triggersInput) triggersInput.value = '';
+  }
+  state.addSourceMode = nextMode;
   const isLocal = state.addSourceMode === 'local';
   document.getElementById('tabSourceGithub').classList.toggle('active', !isLocal);
   document.getElementById('tabSourceGithub').setAttribute('aria-selected', String(!isLocal));
@@ -800,7 +1009,20 @@ function setAddSourceMode(mode) {
 document.getElementById('tabSourceGithub').addEventListener('click', () => setAddSourceMode('github'));
 document.getElementById('tabSourceLocal').addEventListener('click', () => setAddSourceMode('local'));
 
+// 源地址变化时立即作废旧解析草稿，避免混用旧 ID/配方（P1.18）
+document.getElementById('ghRepoInput').addEventListener('input', () => {
+  if (state.parsedTool && state.parsedTool._sourceMode === 'github') {
+    invalidateParsedDraft();
+  }
+});
+document.getElementById('localSkillPathInput').addEventListener('input', () => {
+  if (state.parsedTool && state.parsedTool._sourceMode === 'local') {
+    invalidateParsedDraft();
+  }
+});
+
 async function handleInspectLocalSkill() {
+  if (state.parseRunning) return;
   const inputPath = document.getElementById('localSkillPathInput').value.trim();
   if (!inputPath) {
     addFormError.textContent = t('errEnterLocalPath');
@@ -808,22 +1030,26 @@ async function handleInspectLocalSkill() {
     return;
   }
   addFormError.classList.add('hidden');
+  const seq = ++state.parseSeq;
   const btn = document.getElementById('inspectLocalBtn');
   const prev = btn.textContent;
   btn.disabled = true;
   btn.textContent = t('parsing');
   try {
-    const res = await fetch(`/api/local-skill?path=${encodeURIComponent(inputPath)}`);
+    const res = await apiFetch(`/api/local-skill?path=${encodeURIComponent(inputPath)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Read failed');
-    populateAddFormFromParsed(data);
+    if (seq !== state.parseSeq || state.addSourceMode !== 'local') return;
+    populateAddFormFromParsed({ ...data, _sourceMode: 'local' });
     const triggersInput = document.getElementById('localTriggersInput');
-    if (triggersInput && !triggersInput.value.trim()) {
+    if (triggersInput) {
       triggersInput.value = (data.triggers || []).join(', ');
     }
   } catch (err) {
-    addFormError.textContent = err.message;
-    addFormError.classList.remove('hidden');
+    if (seq === state.parseSeq) {
+      addFormError.textContent = err.message;
+      addFormError.classList.remove('hidden');
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = prev;
@@ -877,7 +1103,6 @@ function renderParsedPreview(data) {
   parsedPreview.classList.remove('hidden');
 }
 
-// 关闭弹窗仅收起视图；如果正在解析或有未保存结果，保留全部过程与结果不丢失
 function closeAddModal(forceReset = false) {
   addModal.classList.add('hidden');
   addFormError.classList.add('hidden');
@@ -886,28 +1111,32 @@ function closeAddModal(forceReset = false) {
     resetStreamPanel();
     addForm.reset();
     state.parsedTool = null;
+    setAddSourceMode('github');
     renderParsedPreview(null);
   }
   updateTopbarAddButton();
 }
 
 document.getElementById('openAddBtn').addEventListener('click', () => {
-  // 正在解析中或已有未保存结果时，直接恢复原弹窗现场；否则全新打开
   if (!state.parseRunning && !state.parsedTool) {
     addForm.reset();
     addFormError.classList.add('hidden');
     addDialogBox.classList.remove('is-maximized');
     resetStreamPanel();
+    setAddSourceMode('github');
     renderParsedPreview(null);
     advancedDetails.open = false;
   }
   addModal.classList.remove('hidden');
   updateTopbarAddButton();
-  document.getElementById('ghRepoInput').focus();
+  const focusEl =
+    state.addSourceMode === 'local'
+      ? document.getElementById('localSkillPathInput')
+      : document.getElementById('ghRepoInput');
+  focusEl?.focus();
 });
 document.getElementById('closeAddBtn').addEventListener('click', () => closeAddModal(false));
 document.getElementById('cancelAddBtn').addEventListener('click', () => {
-  // 解析中点“收起到后台”仅隐藏；空闲时点“取消”清空并关闭
   closeAddModal(!state.parseRunning);
 });
 addModal.addEventListener('click', (e) => {
@@ -931,17 +1160,22 @@ function populateAddFormFromParsed(data) {
     addForm.elements.targetScope.value = firstTarget.scope || 'global';
     addForm.elements.detectCmd.value = firstTarget.detectCmd || '';
     addForm.elements.installCmd.value = firstTarget.installCmd || '';
+  } else {
+    addForm.elements.detectCmd.value = '';
+    addForm.elements.installCmd.value = '';
   }
   renderParsedPreview(data);
 }
 
 async function handleParseGithub(useAi = false) {
+  if (state.parseRunning) return;
   const repo = document.getElementById('ghRepoInput').value.trim();
   if (!repo) {
     addFormError.textContent = t('errEnterRepo');
     addFormError.classList.remove('hidden');
     return;
   }
+  const seq = ++state.parseSeq;
   const ruleBtn = document.getElementById('fetchGhBtn');
   const aiBtn = document.getElementById('aiAnalyzeBtn');
   const activeBtn = useAi ? aiBtn : ruleBtn;
@@ -951,8 +1185,8 @@ async function handleParseGithub(useAi = false) {
   aiBtn.disabled = true;
   activeBtn.textContent = t('parsing');
   addFormError.classList.add('hidden');
+  updateTopbarAddButton();
 
-  // 展开实时流式解析面板并启动计时
   parseStreamPanel.classList.remove('hidden');
   parseStreamLog.classList.remove('hidden');
   parseStreamLog.textContent = '';
@@ -968,13 +1202,20 @@ async function handleParseGithub(useAi = false) {
   };
 
   try {
-    const res = await fetch('/api/ai/analyze-stream', {
+    const res = await apiFetch('/api/ai/analyze-stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ repo, useAi, lang: state.lang }),
     });
     if (!res.ok || !res.body) {
-      throw new Error(`HTTP ${res.status}`);
+      let errMsg = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson.error) errMsg = errJson.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(errMsg);
     }
 
     const reader = res.body.getReader();
@@ -1019,13 +1260,15 @@ async function handleParseGithub(useAi = false) {
       throw new Error('No analysis result received.');
     }
 
+    if (seq !== state.parseSeq || state.addSourceMode !== 'github') {
+      return;
+    }
+
     parseStreamDot.classList.remove('is-running', 'is-error');
     parseStreamStage.textContent = `${t('streamDone')} (${parseStreamTimer.textContent})`;
-    // 解析完成后默认折叠原始日志保留顶部状态条，用户可随时点击“展开日志”回看
     parseStreamLog.classList.add('hidden');
     toggleStreamLogBtn.textContent = t('btnShowLog');
-    populateAddFormFromParsed(finalResult);
-    // 如果用户在解析过程中收起了弹窗，给出 Toast 提示方便回来确认保存
+    populateAddFormFromParsed({ ...finalResult, _sourceMode: 'github' });
     if (addModal.classList.contains('hidden')) {
       showToast({
         message: t('toastParseReady', { name: finalResult.name || finalResult.id }),
@@ -1033,12 +1276,14 @@ async function handleParseGithub(useAi = false) {
       });
     }
   } catch (err) {
-    parseStreamDot.classList.remove('is-running');
-    parseStreamDot.classList.add('is-error');
-    parseStreamStage.textContent = t('streamFailed');
-    appendStreamLine(`\n[ERROR] ${err.message}\n`);
-    addFormError.textContent = err.message;
-    addFormError.classList.remove('hidden');
+    if (seq === state.parseSeq) {
+      parseStreamDot.classList.remove('is-running');
+      parseStreamDot.classList.add('is-error');
+      parseStreamStage.textContent = t('streamFailed');
+      appendStreamLine(`\n[ERROR] ${err.message}\n`);
+      addFormError.textContent = err.message;
+      addFormError.classList.remove('hidden');
+    }
   } finally {
     state.parseRunning = false;
     stopStreamTimer();
@@ -1060,6 +1305,7 @@ document.getElementById('ghRepoInput').addEventListener('keydown', (e) => {
 
 addForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (state.parseRunning) return;
   addFormError.classList.add('hidden');
 
   // 模式 B：收录本机自建 Skill
@@ -1071,30 +1317,50 @@ addForm.addEventListener('submit', async (e) => {
       return;
     }
     const fd = new FormData(addForm);
-    try {
-      const res = await fetch('/api/tools/local', {
+    const bodyPayload = {
+      sourcePath,
+      storageMode: fd.get('localStorageMode') || 'link',
+      id: fd.get('id') || undefined,
+      name: fd.get('name') || undefined,
+      category: fd.get('category') || undefined,
+      summary: fd.get('summary') || undefined,
+      triggers: fd.get('localTriggers') || '',
+      tags: fd.get('tags') || '',
+      notes: fd.get('notes') || '',
+      overwrite: false,
+    };
+
+    const submitLocal = async (overwrite) => {
+      const res = await apiFetch('/api/tools/local', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourcePath,
-          storageMode: fd.get('localStorageMode') || 'link',
-          id: fd.get('id') || undefined,
-          name: fd.get('name') || undefined,
-          category: fd.get('category') || undefined,
-          summary: fd.get('summary') || undefined,
-          triggers: fd.get('localTriggers') || '',
-          tags: fd.get('tags') || '',
-          notes: fd.get('notes') || '',
-        }),
+        body: JSON.stringify({ ...bodyPayload, overwrite }),
       });
       const data = await res.json();
+      if (res.status === 409 && !overwrite) {
+        if (window.confirm(t('confirmOverwrite', { id: bodyPayload.id || sourcePath }))) {
+          return submitLocal(true);
+        }
+        return null;
+      }
       if (!res.ok) throw new Error(data.error || 'Save failed');
+      return data;
+    };
+
+    try {
+      const data = await submitLocal(false);
+      if (!data) return;
       closeAddModal(true);
       await loadData();
+      const conflicts = (data.symlinks || []).filter((s) => s.action?.startsWith('conflict-'));
+      const conflictSuffix = conflicts.length
+        ? t('warnSkippedConflicts', { n: conflicts.length })
+        : '';
       showToast({
-        message: state.lang === 'en'
-          ? `Registered local skill "${data.name}" and updated auto-router.`
-          : `已收录自建技能「${data.name}」，全局共享软链与自动路由表已更新`,
+        message:
+          (state.lang === 'en'
+            ? `Registered local skill "${data.name}" and updated auto-router.`
+            : `已收录自建技能「${data.name}」，全局共享软链与自动路由表已更新`) + conflictSuffix,
       });
     } catch (err) {
       addFormError.textContent = err.message;
@@ -1103,32 +1369,57 @@ addForm.addEventListener('submit', async (e) => {
     return;
   }
 
+  // 模式 A：若未先点解析而直接提交，先执行快速解析再校验（P2.4）
   if (!addForm.elements.id.value.trim() && document.getElementById('ghRepoInput').value.trim()) {
     await handleParseGithub(false);
     if (!addForm.elements.id.value.trim()) return;
   }
 
   const fd = new FormData(addForm);
+  const idVal = String(fd.get('id') || '').trim();
+  const nameVal = String(fd.get('name') || '').trim();
+  const summaryVal = String(fd.get('summary') || '').trim();
+  if (!idVal || !nameVal || !summaryVal) {
+    addFormError.textContent = t('errRequiredFields');
+    addFormError.classList.remove('hidden');
+    advancedDetails.open = true;
+    return;
+  }
+
   const applicableTo = [];
   if (fd.get('envAde')) applicableTo.push('ade');
   if (fd.get('envBiz')) applicableTo.push('business');
 
-  const parsed = state.parsedTool;
+  // 按目标 ID 合并高级微调到首个配方，绝不丢弃其余目标与元数据（P1.19）
+  const parsed = state.parsedTool?._sourceMode === 'github' ? state.parsedTool : null;
   let targets;
   if (parsed?.targets?.length) {
+    const cloned = parsed.targets.map((item) => ({ ...item }));
+    const editedScope = String(fd.get('targetScope') || '').trim();
+    const editedDetect = String(fd.get('detectCmd') || '').trim();
     const editedInstall = String(fd.get('installCmd') || '').trim();
-    const firstOrig = parsed.targets[0]?.installCmd || '';
-    if (!editedInstall || editedInstall === firstOrig) {
-      targets = parsed.targets;
+    if (editedScope) cloned[0].scope = editedScope;
+    if (editedDetect !== (cloned[0].detectCmd || '')) {
+      cloned[0].detectCmd = editedDetect || undefined;
     }
+    if (editedInstall) {
+      cloned[0].installCmd = editedInstall;
+    }
+    targets = cloned;
   }
 
   const payload = {
-    id: fd.get('id'),
-    name: fd.get('name'),
+    id: idVal,
+    name: nameVal,
     type: fd.get('type'),
+    sourceType: parsed?.sourceType || (fd.get('repo') ? 'github' : 'custom'),
+    deliveryMode:
+      parsed?.deliveryMode ||
+      (fd.get('type') === 'sdk-package' || fd.get('type') === 'template' ? 'project' : 'shared'),
+    skillName: parsed?.skillName,
+    triggers: parsed?.triggers,
     category: fd.get('category'),
-    summary: fd.get('summary'),
+    summary: summaryVal,
     repo: fd.get('repo'),
     homepage: parsed?.homepage || '',
     license: parsed?.license || '',
@@ -1145,16 +1436,29 @@ addForm.addEventListener('submit', async (e) => {
     usage: parsed?.usage || [],
     notes: fd.get('notes'),
     i18n: parsed?.i18n,
+    overwrite: false,
+  };
+
+  const submitGithub = async (overwrite) => {
+    const res = await apiFetch('/api/tools', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, overwrite }),
+    });
+    const data = await res.json();
+    if (res.status === 409 && !overwrite) {
+      if (window.confirm(t('confirmOverwrite', { id: idVal }))) {
+        return submitGithub(true);
+      }
+      return null;
+    }
+    if (!res.ok) throw new Error(data.error || 'Save failed');
+    return data;
   };
 
   try {
-    const res = await fetch('/api/tools', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Save failed');
+    const data = await submitGithub(false);
+    if (!data) return;
     closeAddModal(true);
     await loadData();
   } catch (err) {
@@ -1185,8 +1489,12 @@ async function openSettingsModal() {
   settingsError.classList.add('hidden');
   document.getElementById('testAiResult').textContent = '';
   document.getElementById('gitActionResult').textContent = '';
-  const res = await fetch('/api/config');
+  const res = await apiFetch('/api/config');
   const data = await res.json();
+  if (!res.ok) {
+    showToast({ message: data.error || 'Failed to load settings', isError: true });
+    return;
+  }
   const cfg = data.config;
   state.config = cfg;
   state.availableClis = data.availableClis || [];
@@ -1206,6 +1514,8 @@ async function openSettingsModal() {
   document.getElementById('cfgApiBase').value = cfg.ai?.apiBaseUrl || '';
   document.getElementById('cfgApiModel').value = cfg.ai?.apiModel || '';
   document.getElementById('cfgApiKey').value = '';
+  const clearKeyBox = document.getElementById('cfgClearApiKey');
+  if (clearKeyBox) clearKeyBox.checked = false;
   document.getElementById('apiKeyStatusHint').textContent = cfg.ai?.hasApiKey
     ? `Saved: ${cfg.ai.apiKeyMasked}`
     : '';
@@ -1215,6 +1525,8 @@ async function openSettingsModal() {
   document.getElementById('cfgGitBranch').value = cfg.git?.branch || 'main';
   document.getElementById('cfgGitSyncMode').value = cfg.git?.syncMode || 'pr';
   document.getElementById('cfgWorkspaceDirs').value = (cfg.workspaceDirs || []).join(', ');
+  const originsInput = document.getElementById('cfgAllowedOrigins');
+  if (originsInput) originsInput.value = (cfg.allowedOrigins || []).join(', ');
   document.getElementById('configPathHint').textContent = cfg.configFile || '';
   const routerHint = document.getElementById('routerPathHint');
   if (routerHint) {
@@ -1236,9 +1548,26 @@ settingsModal.addEventListener('click', (e) => {
 document.getElementById('cfgAiMode').addEventListener('change', syncSettingsAiVisibility);
 document.getElementById('cfgAiCli').addEventListener('change', syncSettingsAiVisibility);
 
+function readDraftAiFromForm() {
+  const fd = new FormData(settingsForm);
+  return {
+    mode: String(fd.get('aiMode') || 'none'),
+    cliRuntime: String(fd.get('cliRuntime') || 'codex'),
+    customCliTemplate: String(fd.get('customCliTemplate') || '').trim(),
+    apiBaseUrl: String(fd.get('apiBaseUrl') || '').trim(),
+    apiModel: String(fd.get('apiModel') || '').trim(),
+    apiKey: String(fd.get('apiKey') || '').trim(),
+    clearApiKey: Boolean(fd.get('clearApiKey')),
+  };
+}
+
 async function saveSettingsPayload() {
   const fd = new FormData(settingsForm);
   const workspaceDirs = String(fd.get('workspaceDirs') || '')
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowedOrigins = String(fd.get('allowedOrigins') || '')
     .split(/[,，]/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -1246,21 +1575,15 @@ async function saveSettingsPayload() {
     language: state.lang,
     dataDir: String(fd.get('dataDir') || '').trim(),
     workspaceDirs,
+    allowedOrigins,
     git: {
       remoteUrl: String(fd.get('gitRemote') || '').trim(),
       branch: String(fd.get('gitBranch') || 'main').trim(),
       syncMode: String(fd.get('gitSyncMode') || 'pr'),
     },
-    ai: {
-      mode: String(fd.get('aiMode') || 'none'),
-      cliRuntime: String(fd.get('cliRuntime') || 'codex'),
-      customCliTemplate: String(fd.get('customCliTemplate') || '').trim(),
-      apiBaseUrl: String(fd.get('apiBaseUrl') || '').trim(),
-      apiModel: String(fd.get('apiModel') || '').trim(),
-      apiKey: String(fd.get('apiKey') || '').trim(),
-    },
+    ai: readDraftAiFromForm(),
   };
-  const res = await fetch('/api/config', {
+  const res = await apiFetch('/api/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1286,12 +1609,16 @@ settingsForm.addEventListener('submit', async (e) => {
   }
 });
 
+// 测试 AI 连通性只传临时草稿，绝不提前覆盖已保存配置（P1.4）
 document.getElementById('testAiBtn').addEventListener('click', async () => {
   const hint = document.getElementById('testAiResult');
   hint.textContent = '...';
   try {
-    await saveSettingsPayload();
-    const res = await fetch('/api/ai/test', { method: 'POST' });
+    const res = await apiFetch('/api/ai/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ai: readDraftAiFromForm() }),
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Test failed');
     hint.textContent = data.message;
@@ -1300,12 +1627,12 @@ document.getElementById('testAiBtn').addEventListener('click', async () => {
   }
 });
 
+// 绑定远端只操作远端地址与分支，不连带保存未提交的 AI 等其他表单字段（P1.4）
 document.getElementById('bindGitBtn').addEventListener('click', async () => {
   const hint = document.getElementById('gitActionResult');
   hint.textContent = '...';
   try {
-    await saveSettingsPayload();
-    const res = await fetch('/api/git-init', {
+    const res = await apiFetch('/api/git-init', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1326,7 +1653,7 @@ document.getElementById('pullGitBtn').addEventListener('click', async () => {
   const hint = document.getElementById('gitActionResult');
   hint.textContent = '...';
   try {
-    const res = await fetch('/api/git-pull', { method: 'POST' });
+    const res = await apiFetch('/api/git-pull', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Pull failed');
     hint.textContent = data.message;
@@ -1340,7 +1667,7 @@ document.getElementById('pushGitBtn').addEventListener('click', async () => {
   const hint = document.getElementById('gitActionResult');
   hint.textContent = '...';
   try {
-    const res = await fetch('/api/git-sync', { method: 'POST' });
+    const res = await apiFetch('/api/git-sync', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Sync failed');
     hint.textContent = data.prUrl ? `${data.message} (${data.prUrl})` : data.message;
@@ -1354,13 +1681,17 @@ document.getElementById('syncRouterBtn').addEventListener('click', async () => {
   const hint = document.getElementById('gitActionResult');
   hint.textContent = '...';
   try {
-    const res = await fetch('/api/router/sync', { method: 'POST' });
+    const res = await apiFetch('/api/router/sync', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Sync router failed');
+    const conflictSuffix = data.conflicts?.length
+      ? t('warnSkippedConflicts', { n: data.conflicts.length })
+      : '';
     hint.textContent =
-      state.lang === 'en'
+      (state.lang === 'en'
         ? `Updated ${data.routerFile} (${data.toolCount} tools, ${data.symlinkCount} symlinks)`
-        : `已刷新路由表 ${data.routerFile}（共 ${data.toolCount} 项工具，同步 ${data.symlinkCount} 条共享软链）`;
+        : `已刷新路由表 ${data.routerFile}（共 ${data.toolCount} 项工具，同步 ${data.symlinkCount} 条共享软链）`) +
+      conflictSuffix;
     await loadData();
   } catch (err) {
     hint.textContent = `Error: ${err.message}`;
@@ -1368,8 +1699,8 @@ document.getElementById('syncRouterBtn').addEventListener('click', async () => {
 });
 
 // 初始化语言、主题并拉取数据
-const initialLang = params.get('lang') || localStorage.getItem('ai-toolbox-lang') || 'zh-CN';
-const initialTheme = params.get('theme') || localStorage.getItem('ai-toolbox-theme') || 'dark';
-applyTheme(initialTheme);
-applyLanguage(initialLang);
+const initialLang = params.get('lang') || safeStorageGet('ai-toolbox-lang') || 'zh-CN';
+const initialTheme = params.get('theme') || safeStorageGet('ai-toolbox-theme') || 'dark';
+applyTheme(initialTheme, false);
+applyLanguage(initialLang, false);
 loadData();
