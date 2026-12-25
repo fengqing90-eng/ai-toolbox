@@ -17,10 +17,32 @@ const state = {
   activeToolId: null,
 };
 
-// 支持通过 ?embed=1 嵌入业务系统 iframe
-if (new URLSearchParams(window.location.search).get('embed') === '1') {
+// 初始化嵌入模式与主题（默认按 MASTER.md 使用 OLED 深色模式）
+const params = new URLSearchParams(window.location.search);
+if (params.get('embed') === '1') {
   document.body.classList.add('embed-mode');
 }
+
+function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try {
+    localStorage.setItem('ai-toolbox-theme', next);
+  } catch {
+    // 忽略 iframe 隐私模式下的存储限制
+  }
+  const sun = document.querySelector('.icon-sun');
+  const moon = document.querySelector('.icon-moon');
+  const label = document.getElementById('themeToggleLabel');
+  if (sun && moon && label) {
+    sun.classList.toggle('hidden', next === 'dark');
+    moon.classList.toggle('hidden', next === 'light');
+    label.textContent = next === 'dark' ? 'OLED 深色' : '浅色模式';
+  }
+}
+
+const initialTheme = params.get('theme') || localStorage.getItem('ai-toolbox-theme') || 'dark';
+applyTheme(initialTheme);
 
 function escapeHtml(str) {
   return String(str || '')
@@ -30,7 +52,19 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
+function summarizeInstalledLocations(tool) {
+  const locs = [];
+  for (const tgt of tool.status?.targets || []) {
+    for (const loc of tgt.locations || []) {
+      if (!locs.includes(loc)) locs.push(loc);
+    }
+  }
+  return locs;
+}
+
 async function loadData() {
+  const statusEl = document.getElementById('resultsStatus');
+  statusEl.textContent = '正在刷新本机安装状态...';
   const res = await fetch('/api/tools');
   const data = await res.json();
   state.tools = data.tools || [];
@@ -71,6 +105,7 @@ function getFilteredTools() {
       tool.summary,
       tool.notes,
       tool.projectIntegrationNote,
+      tool.businessIntegration?.summary,
       ...(tool.tags || []),
     ]
       .filter(Boolean)
@@ -83,7 +118,10 @@ function getFilteredTools() {
 function renderCards() {
   const grid = document.getElementById('cardsGrid');
   const empty = document.getElementById('emptyState');
+  const statusEl = document.getElementById('resultsStatus');
   const list = getFilteredTools();
+
+  statusEl.textContent = `当前显示 ${list.length} / ${state.tools.length} 个工具`;
 
   if (list.length === 0) {
     grid.innerHTML = '';
@@ -95,39 +133,63 @@ function renderCards() {
   grid.innerHTML = list
     .map((tool) => {
       const isInstalled = Boolean(tool.status?.installed);
+      const locations = summarizeInstalledLocations(tool);
+      const shortVersion = tool.status?.version
+        ? tool.status.version.replace(/^.*?([0-9]+\.[0-9]+\.[0-9]+.*)$/, 'v$1')
+        : '';
       const statusText = isInstalled
-        ? `已安装${tool.status.version ? ' · ' + tool.status.version : ''}`
+        ? shortVersion
+          ? `已安装 ${shortVersion}`
+          : '已安装'
         : '收藏待装';
       const typeLabel = TYPE_LABELS[tool.type] || tool.type;
-      const tags = (tool.tags || []).slice(0, 5).map((tg) => `<span class="tag">#${escapeHtml(tg)}</span>`).join('');
+      const tags = (tool.tags || [])
+        .slice(0, 5)
+        .map((tg) => `<span class="tag">#${escapeHtml(tg)}</span>`)
+        .join('');
       const bizBadge = (tool.applicableTo || []).includes('business')
         ? '<span class="badge badge-biz">业务系统可用</span>'
         : '';
       const embedBadge = tool.canEmbedInProject
         ? '<span class="badge badge-embed">可进项目</span>'
         : '';
+      const locationBanner =
+        isInstalled && locations.length
+          ? `<div class="install-locations">已就绪：${escapeHtml(locations.join(' · '))}</div>`
+          : '';
 
       return `
         <article class="tool-card">
           <div class="card-top">
-            <div>
+            <div class="card-title-group">
               <h3 class="card-title">${escapeHtml(tool.name)}</h3>
-              <div class="card-id">${escapeHtml(tool.id)} · ${escapeHtml(tool.category)}</div>
+              <div class="card-id">
+                <code>${escapeHtml(tool.id)}</code>
+                <span>·</span>
+                <span>${escapeHtml(tool.category)}</span>
+              </div>
             </div>
-            <span class="badge ${isInstalled ? 'badge-installed' : 'badge-bookmarked'}">${escapeHtml(statusText)}</span>
+            <span class="badge ${isInstalled ? 'badge-installed' : 'badge-bookmarked'}">
+              <span class="status-dot" aria-hidden="true"></span>
+              ${escapeHtml(statusText)}
+            </span>
           </div>
+
           <div class="badge-row">
             <span class="badge badge-type">${escapeHtml(typeLabel)}</span>
             ${embedBadge}
             ${bizBadge}
           </div>
+
           <p class="card-summary">${escapeHtml(tool.summary)}</p>
+          ${locationBanner}
           <div class="tag-list">${tags}</div>
+
           <div class="card-footer">
             <span class="card-meta">${escapeHtml(tool.license || '开源')} · ${(tool.targets || []).length} 个安装配方</span>
             <div class="card-actions">
-              <button class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}">详情 / 用法</button>
-              <button class="btn btn-primary btn-sm" data-open="${escapeHtml(tool.id)}">一键安装</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}">详情 / 用法</button>
+              <button type="button" class="btn btn-primary btn-sm" data-open="${escapeHtml(tool.id)}">一键安装</button>
             </div>
           </div>
         </article>
@@ -147,24 +209,46 @@ function openDetailDrawer(tool) {
   state.activeToolId = tool.id;
   renderDetailDrawer(tool);
   document.getElementById('detailModal').classList.remove('hidden');
+  document.getElementById('closeDetailBtn').focus();
+}
+
+function closeDetailDrawer() {
+  state.activeToolId = null;
+  document.getElementById('detailModal').classList.add('hidden');
 }
 
 function renderDetailDrawer(tool) {
   const isInstalled = Boolean(tool.status?.installed);
   document.getElementById('detailTitle').textContent = tool.name;
   document.getElementById('detailBadges').innerHTML = `
-    <span class="badge ${isInstalled ? 'badge-installed' : 'badge-bookmarked'}">${isInstalled ? '已安装' : '收藏待装'}</span>
+    <span class="badge ${isInstalled ? 'badge-installed' : 'badge-bookmarked'}">
+      <span class="status-dot" aria-hidden="true"></span>
+      ${isInstalled ? '已安装' : '收藏待装'}
+    </span>
     <span class="badge badge-type">${escapeHtml(TYPE_LABELS[tool.type] || tool.type)}</span>
     ${tool.canEmbedInProject ? '<span class="badge badge-embed">可集成进项目</span>' : ''}
+    ${(tool.applicableTo || []).includes('business') ? '<span class="badge badge-biz">业务系统可用</span>' : ''}
   `;
 
   const targets = tool.targets || [];
-  const targetOptions = targets
+  const recipeStatusHtml = targets
     .map((tgt) => {
       const st = tool.status?.targets?.find((x) => x.targetId === tgt.id);
-      const mark = st?.installed ? '（已装）' : '';
-      return `<option value="${escapeHtml(tgt.id)}">${escapeHtml(tgt.label)} ${mark}</option>`;
+      const installed = Boolean(st?.installed);
+      const locText = st?.locations?.length ? `（${st.locations.join('、')}）` : '';
+      return `
+        <div class="recipe-status-item">
+          <span>${escapeHtml(tgt.label)}</span>
+          <span class="badge ${installed ? 'badge-installed' : 'badge-bookmarked'}">
+            ${installed ? `已装${escapeHtml(locText)}` : '未安装'}
+          </span>
+        </div>
+      `;
     })
+    .join('');
+
+  const targetOptions = targets
+    .map((tgt) => `<option value="${escapeHtml(tgt.id)}">${escapeHtml(tgt.label)}</option>`)
     .join('');
 
   const projectOptions = state.projects
@@ -178,11 +262,11 @@ function renderDetailDrawer(tool) {
   const usageHtml = (tool.usage || [])
     .map(
       (u) => `
-      <div style="margin-top:8px;">
-        <div style="font-size:12px;color:#475569;">${escapeHtml(u.title)}</div>
+      <div style="margin-top:10px;">
+        <div style="font-size:12px;color:var(--color-muted-foreground);">${escapeHtml(u.title)}</div>
         <div class="code-row">
           <code>${escapeHtml(u.command)}</code>
-          <button class="btn btn-secondary btn-sm copy-btn" data-copy="${escapeHtml(u.command)}">复制</button>
+          <button type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="${escapeHtml(u.command)}">复制</button>
         </div>
       </div>
     `
@@ -193,36 +277,46 @@ function renderDetailDrawer(tool) {
     <div class="detail-section">
       <h3>简介与来源</h3>
       <p>${escapeHtml(tool.summary)}</p>
-      <p style="margin-top:8px;font-size:12.5px;">
-        仓库：<a href="${escapeHtml(tool.repo)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>
+      <p style="margin-top:10px;font-size:12.5px;color:var(--color-muted-foreground);">
+        仓库：<a class="detail-link" href="${escapeHtml(tool.repo)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>
         ${tool.license ? ` · 许可：${escapeHtml(tool.license)}` : ''}
       </p>
     </div>
 
     <div class="detail-section">
-      <h3>IDE/ADE 与业务系统集成说明</h3>
+      <h3>IDE / ADE 与业务系统集成说明</h3>
       <p>${escapeHtml(tool.projectIntegrationNote || '暂无说明')}</p>
       ${
         tool.businessIntegration?.summary
-          ? `<p style="margin-top:8px;"><strong>业务系统接入：</strong>${escapeHtml(tool.businessIntegration.summary)}</p>`
+          ? `<p style="margin-top:10px;"><strong>业务系统接入：</strong>${escapeHtml(tool.businessIntegration.summary)}</p>`
           : ''
       }
     </div>
 
     <div class="detail-section">
-      <h3>一键安装</h3>
+      <h3>一键安装工作台</h3>
+      <div class="recipe-status-list">${recipeStatusHtml}</div>
       <div class="install-box">
         <div class="install-controls">
-          <select id="installTargetSelect">${targetOptions}</select>
-          <select id="installProjectSelect" class="hidden">${projectOptions}</select>
-          <select id="installBotSelect" class="hidden">${botOptions}</select>
+          <div class="field-block">
+            <label for="installTargetSelect">选择安装配方</label>
+            <select id="installTargetSelect">${targetOptions}</select>
+          </div>
+          <div class="field-block hidden" id="installProjectWrap">
+            <label for="installProjectSelect">选择目标业务项目</label>
+            <select id="installProjectSelect">${projectOptions}</select>
+          </div>
+          <div class="field-block hidden" id="installBotWrap">
+            <label for="installBotSelect">选择目标 Orca Bot</label>
+            <select id="installBotSelect">${botOptions}</select>
+          </div>
         </div>
-        <div id="targetNotesHint" style="font-size:12px;color:#475569;"></div>
-        <div style="display:flex;gap:8px;">
-          <button id="dryRunBtn" class="btn btn-secondary">预览命令 (Dry Run)</button>
-          <button id="runInstallBtn" class="btn btn-primary">立即一键安装</button>
+        <div id="targetNotesHint" style="font-size:12.5px;color:var(--color-muted-foreground);"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button type="button" id="dryRunBtn" class="btn btn-secondary">预览命令 (Dry Run)</button>
+          <button type="button" id="runInstallBtn" class="btn btn-primary">立即一键安装</button>
         </div>
-        <pre id="installTerminal" class="terminal-output hidden"></pre>
+        <pre id="installTerminal" class="terminal-output hidden" aria-live="polite"></pre>
       </div>
     </div>
 
@@ -231,15 +325,17 @@ function renderDetailDrawer(tool) {
   `;
 
   const targetSel = document.getElementById('installTargetSelect');
+  const projWrap = document.getElementById('installProjectWrap');
   const projSel = document.getElementById('installProjectSelect');
+  const botWrap = document.getElementById('installBotWrap');
   const botSel = document.getElementById('installBotSelect');
   const notesHint = document.getElementById('targetNotesHint');
   const term = document.getElementById('installTerminal');
 
   function syncTargetScopeUI() {
     const selected = targets.find((t) => t.id === targetSel.value);
-    projSel.classList.toggle('hidden', selected?.scope !== 'project');
-    botSel.classList.toggle('hidden', selected?.scope !== 'bot');
+    projWrap.classList.toggle('hidden', selected?.scope !== 'project');
+    botWrap.classList.toggle('hidden', selected?.scope !== 'bot');
     notesHint.textContent = selected?.notes || '';
   }
 
@@ -252,7 +348,7 @@ function renderDetailDrawer(tool) {
       const ok = window.confirm(`「${selected.label}」体积较大或涉及系统组件，确定现在安装吗？`);
       if (!ok) return;
     }
-    term.classList.remove('hidden');
+    term.classList.remove('hidden', 'is-error');
     term.textContent = dryRun ? '正在生成预览命令...' : '正在执行安装，请稍候...';
 
     const payload = {
@@ -270,11 +366,13 @@ function renderDetailDrawer(tool) {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      if (!data.ok) term.classList.add('is-error');
       term.textContent = data.output || data.error || (data.ok ? '执行完成' : '执行失败');
       if (!dryRun && data.ok) {
         await loadData();
       }
     } catch (err) {
+      term.classList.add('is-error');
       term.textContent = `请求失败: ${err.message}`;
     }
   }
@@ -291,7 +389,12 @@ function renderDetailDrawer(tool) {
   });
 }
 
-// 事件绑定
+// 交互事件绑定
+document.getElementById('themeToggleBtn').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+});
+
 document.getElementById('searchInput').addEventListener('input', (e) => {
   state.query = e.target.value;
   renderCards();
@@ -300,8 +403,12 @@ document.getElementById('searchInput').addEventListener('input', (e) => {
 document.getElementById('envFilters').addEventListener('click', (e) => {
   const btn = e.target.closest('.chip');
   if (!btn) return;
-  document.querySelectorAll('#envFilters .chip').forEach((c) => c.classList.remove('active'));
+  document.querySelectorAll('#envFilters .chip').forEach((c) => {
+    c.classList.remove('active');
+    c.setAttribute('aria-selected', 'false');
+  });
   btn.classList.add('active');
+  btn.setAttribute('aria-selected', 'true');
   state.filter = btn.dataset.filter;
   renderCards();
 });
@@ -312,16 +419,24 @@ document.getElementById('typeFilter').addEventListener('change', (e) => {
 });
 
 document.getElementById('refreshBtn').addEventListener('click', loadData);
-
-document.getElementById('closeDetailBtn').addEventListener('click', () => {
-  state.activeToolId = null;
-  document.getElementById('detailModal').classList.add('hidden');
+document.getElementById('closeDetailBtn').addEventListener('click', closeDetailDrawer);
+document.getElementById('detailModal').addEventListener('click', (e) => {
+  if (e.target.id === 'detailModal') closeDetailDrawer();
 });
 
-document.getElementById('detailModal').addEventListener('click', (e) => {
-  if (e.target.id === 'detailModal') {
-    state.activeToolId = null;
-    e.target.classList.add('hidden');
+// 快捷键：按 / 聚焦搜索，按 Esc 关闭弹窗/抽屉
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (e.key === '/' && !inInput) {
+    e.preventDefault();
+    document.getElementById('searchInput').focus();
+  } else if (e.key === 'Escape') {
+    if (!document.getElementById('detailModal').classList.contains('hidden')) {
+      closeDetailDrawer();
+    } else if (!document.getElementById('addModal').classList.contains('hidden')) {
+      closeAddModal();
+    }
   }
 });
 
@@ -339,9 +454,13 @@ document.getElementById('openAddBtn').addEventListener('click', () => {
   addForm.reset();
   addFormError.classList.add('hidden');
   addModal.classList.remove('hidden');
+  document.getElementById('ghRepoInput').focus();
 });
 document.getElementById('closeAddBtn').addEventListener('click', closeAddModal);
 document.getElementById('cancelAddBtn').addEventListener('click', closeAddModal);
+addModal.addEventListener('click', (e) => {
+  if (e.target.id === 'addModal') closeAddModal();
+});
 
 document.getElementById('fetchGhBtn').addEventListener('click', async () => {
   const repo = document.getElementById('ghRepoInput').value.trim();
@@ -363,7 +482,7 @@ document.getElementById('fetchGhBtn').addEventListener('click', async () => {
     addFormError.textContent = err.message;
     addFormError.classList.remove('hidden');
   } finally {
-    btn.textContent = '拉取 GitHub 信息';
+    btn.textContent = '拉取信息';
     btn.disabled = false;
   }
 });
