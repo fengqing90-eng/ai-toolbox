@@ -267,6 +267,7 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
           repo: String(body.repo || '').trim(),
           homepage: String(body.homepage || '').trim(),
           license: String(body.license || '').trim(),
+          latestVersion: String(body.latestVersion || '').trim(),
           addedAt: body.addedAt || new Date().toISOString().slice(0, 10),
           applicableTo:
             Array.isArray(body.applicableTo) && body.applicableTo.length
@@ -291,6 +292,7 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
                 ],
           usage: Array.isArray(body.usage) ? body.usage : [],
           notes: String(body.notes || '').trim(),
+          ...(body.i18n && typeof body.i18n === 'object' ? { i18n: body.i18n } : {}),
         };
         saveTool(tool);
         syncDataReadme();

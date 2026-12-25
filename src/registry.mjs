@@ -148,14 +148,33 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
     } else if (target.scope === 'project' || target.scope === 'bot') {
       const matchedRecords = toolRecords.filter((r) => r.targetId === target.id);
       const validLocations = [];
+      let detectedVersion = '';
       for (const rec of matchedRecords) {
         if (!target.detectPath) {
           validLocations.push(rec.locationLabel || rec.locationPath);
+          if (!detectedVersion && rec.installedVersion) detectedVersion = rec.installedVersion;
           continue;
         }
         const checkFullPath = path.join(rec.locationPath, target.detectPath);
         if (fs.existsSync(checkFullPath)) {
           validLocations.push(rec.locationLabel || rec.locationPath);
+          if (!detectedVersion) {
+            // 优先从已安装的 package.json 或 SKILL.md 尝试读版本，否则回退安装时记录的版本
+            try {
+              const fileContent = fs.readFileSync(checkFullPath, 'utf8');
+              if (checkFullPath.endsWith('package.json')) {
+                detectedVersion = JSON.parse(fileContent).version || '';
+              } else {
+                const vm = fileContent.match(/^version:\s*["']?([^\s"']+)["']?/m);
+                if (vm) detectedVersion = vm[1];
+              }
+            } catch {
+              // ignore
+            }
+            if (!detectedVersion && rec.installedVersion) {
+              detectedVersion = rec.installedVersion;
+            }
+          }
         }
       }
       if (target.scope === 'bot' && target.detectPath) {
@@ -171,14 +190,17 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
         }
       }
       const installed = validLocations.length > 0;
-      if (installed) installedAnywhere = true;
+      if (installed) {
+        installedAnywhere = true;
+        if (!primaryVersion && detectedVersion) primaryVersion = detectedVersion;
+      }
       targetStatuses.push({
         targetId: target.id,
         label: target.label,
         scope: target.scope,
         env: target.env,
         installed,
-        version: '',
+        version: detectedVersion,
         locations: validLocations,
       });
     }
@@ -464,6 +486,26 @@ export function fetchGithubRepoMeta(repoSlug) {
     readme = '';
   }
 
+  // 自动获取仓库最新 Release 或 Tag 版本号
+  let latestVersion = '';
+  try {
+    latestVersion = execFileSync('gh', ['api', `repos/${ownerRepo}/releases/latest`, '--jq', '.tag_name'], {
+      env,
+      encoding: 'utf8',
+      timeout: 6000,
+    }).trim();
+  } catch {
+    try {
+      latestVersion = execFileSync('gh', ['api', `repos/${ownerRepo}/tags`, '--jq', '.[0].name // ""'], {
+        env,
+        encoding: 'utf8',
+        timeout: 6000,
+      }).trim();
+    } catch {
+      latestVersion = '';
+    }
+  }
+
   const slugId = (data.name || parts[1])
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
@@ -505,18 +547,25 @@ export function fetchGithubRepoMeta(repoSlug) {
 
   const metaText = `${data.name || ''} ${data.description || ''} ${tags.join(' ')}`.toLowerCase();
   let category = 'AI Tools';
+  let categoryZh = 'AI 工具';
   if (/\b(reverse|scrape|scraping|crawler|har|api client)\b/.test(metaText)) {
     category = 'API & Data Extraction';
+    categoryZh = '逆向与数据采集';
   } else if (/\b(ui|ux|design system|tailwind|frontend|figma)\b/.test(metaText)) {
     category = 'UI/UX & Frontend';
+    categoryZh = '前端与 UI/UX 设计';
   } else if (type === 'sandbox-agent' || /\b(computer-use|browser automation|playwright)\b/.test(metaText)) {
     category = 'Sandbox & Automation';
+    categoryZh = '隔离沙箱与自动化';
   } else if (type === 'mcp') {
     category = 'MCP Servers';
+    categoryZh = 'MCP 服务扩展';
   } else if (/\b(coding agent|agent harness|llm|copilot|cursor|codex)\b/.test(metaText)) {
     category = 'AI Coding Agents';
+    categoryZh = 'AI 编程代理与运行时';
   } else if (type === 'sdk-package') {
     category = 'SDK & Libraries';
+    categoryZh = '开发 SDK 与组件库';
   }
 
   const repoUrl = data.url || `https://github.com/${ownerRepo}`;
@@ -533,6 +582,9 @@ export function fetchGithubRepoMeta(repoSlug) {
   const projectIntegrationNote = canEmbedInProject
     ? `Can be integrated into target projects or IDE/ADE (${targets.length} install recipe(s) detected).`
     : 'Runs primarily as a standalone local tool or external automation runner alongside your projects.';
+  const projectIntegrationNoteZh = canEmbedInProject
+    ? `可直接集成到指定业务项目或开发环境（检测到 ${targets.length} 个可用安装配方）。`
+    : '主要作为本机独立工具或外部自动化程序运行，在开发/测试阶段配合项目使用。';
 
   const usage = [];
   if (targets[0]?.detectCmd) {
@@ -542,24 +594,37 @@ export function fetchGithubRepoMeta(repoSlug) {
     }
   }
 
+  const summaryEn = data.description || `${ownerRepo}`;
   return {
     id: slugId,
     name: data.name || parts[1],
     nameWithOwner: data.nameWithOwner || ownerRepo,
     type,
-    category,
-    summary: data.description || `${ownerRepo}`,
+    category: categoryZh,
+    summary: summaryEn,
     repo: repoUrl,
     homepage: data.homepageUrl || '',
     stars: data.stargazerCount || 0,
     language: data.primaryLanguage?.name || '',
     license: data.licenseInfo?.spdxId || data.licenseInfo?.name || '',
+    latestVersion,
     tags,
     applicableTo,
     canEmbedInProject,
-    projectIntegrationNote,
+    projectIntegrationNote: projectIntegrationNoteZh,
     targets,
     usage,
+    i18n: {
+      en: {
+        category,
+        summary: summaryEn,
+        projectIntegrationNote,
+      },
+      'zh-CN': {
+        category: categoryZh,
+        projectIntegrationNote: projectIntegrationNoteZh,
+      },
+    },
     rootFiles: rootFiles.slice(0, 12),
     alreadyRegistered: Boolean(getToolById(slugId)),
     _readmeSnippet: readme.slice(0, 6000),

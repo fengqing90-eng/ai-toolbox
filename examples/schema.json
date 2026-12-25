@@ -26,6 +26,7 @@
     "repo": { "type": "string" },
     "homepage": { "type": "string" },
     "license": { "type": "string" },
+    "latestVersion": { "type": "string" },
     "addedAt": { "type": "string" },
     "applicableTo": {
       "type": "array",
@@ -70,6 +71,22 @@
         }
       }
     },
-    "notes": { "type": "string" }
+    "notes": { "type": "string" },
+    "i18n": {
+      "type": "object",
+      "description": "Optional per-locale overrides (e.g. en, zh-CN) for category, summary, integration notes, target labels, usage titles, and notes.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "category": { "type": "string" },
+          "summary": { "type": "string" },
+          "projectIntegrationNote": { "type": "string" },
+          "businessIntegrationSummary": { "type": "string" },
+          "notes": { "type": "string" },
+          "targets": { "type": "object" },
+          "usage": { "type": "array" }
+        }
+      }
+    }
   }
 }

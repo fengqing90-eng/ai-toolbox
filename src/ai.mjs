@@ -202,32 +202,42 @@ export async function aiAnalyzeGithubTool({ baseMeta, readmeSnippet, lang = 'zh-
     throw new Error('当前未启用 AI 引擎。请先在右上角「设置」中配置本机 AI CLI 或 API 模型。');
   }
 
-  const isEn = String(lang).toLowerCase().startsWith('en');
-  const systemPrompt = isEn
-    ? 'You are a developer tool registry analyst. Output ONLY a valid JSON object matching the requested schema, with no extra markdown commentary.'
-    : '你是一名 AI 开发工具注册表分析师。请只返回一个合法的 JSON 对象（不要输出额外解释），所有描述与标签说明使用简洁清晰的简体中文。';
+  const systemPrompt =
+    'You are a bilingual (Simplified Chinese + English) developer tool registry analyst. Output ONLY a valid JSON object matching the requested schema, with no extra markdown commentary.';
 
-  const userPrompt = `Analyze this GitHub repository and return a JSON object with fields:
+  const userPrompt = `Analyze this GitHub repository and return a bilingual JSON object with fields:
 {
   "name": "display name",
   "type": "one of: skill | cli-tool | sandbox-agent | mcp | sdk-package | template",
-  "category": "${isEn ? 'short category in English' : '简短中文分类，如 前端与 UI/UX 设计 / 逆向与数据采集 / AI 编程代理'}",
-  "summary": "${isEn ? '1-2 concise sentences describing what it does and best use cases' : '1-2 句简洁中文，说明它是干什么用的、最适合什么场景'}",
+  "category": "简短中文分类，如 前端与 UI/UX 设计 / 逆向与数据采集 / AI 编程代理",
+  "summary": "1-2 句简洁中文，说明它是干什么用的、最适合什么场景",
   "applicableTo": ["ade", "business"],
   "canEmbedInProject": true or false,
-  "projectIntegrationNote": "${isEn ? 'concise note on whether/how it integrates into projects or IDE/ADE' : '说明能否直接装进项目，以及在 IDE/ADE 中怎么用'}",
-  "businessIntegration": { "mode": "short-key", "summary": "${isEn ? 'how a business system can use it' : '业务系统可如何受益或接入'}" },
+  "projectIntegrationNote": "简洁中文，说明能否直接装进项目，以及在 IDE/ADE 中怎么用",
+  "businessIntegration": { "mode": "short-key", "summary": "简洁中文，说明业务系统如何接入或受益" },
   "targets": [
     {
       "id": "kebab-case-id",
-      "label": "${isEn ? 'install option label' : '中文安装方式名'}",
+      "label": "中文安装方式名",
       "scope": "global | project | bot",
       "env": "ade | business | both",
       "detectCmd": "optional shell check like command -v xxx >/dev/null 2>&1",
       "installCmd": "real shell install command (use {{TARGET_DIR}} for project scope)"
     }
   ],
-  "usage": [{ "title": "...", "command": "..." }]
+  "usage": [{ "title": "中文用法标题", "command": "..." }],
+  "i18n": {
+    "en": {
+      "category": "Short English category",
+      "summary": "1-2 concise English sentences describing what it does and best use cases",
+      "projectIntegrationNote": "Concise English note on project / IDE integration",
+      "businessIntegrationSummary": "Concise English note on how business systems can use it",
+      "targets": {
+        "<target.id>": { "label": "English install option label" }
+      },
+      "usage": [{ "title": "English usage title" }]
+    }
+  }
 }
 
 Repository metadata:
@@ -285,6 +295,7 @@ ${String(readmeSnippet || '').slice(0, 6000)}`;
     businessIntegration: parsed.businessIntegration || baseMeta.businessIntegration,
     targets: Array.isArray(parsed.targets) && parsed.targets.length ? parsed.targets : baseMeta.targets,
     usage: Array.isArray(parsed.usage) && parsed.usage.length ? parsed.usage : baseMeta.usage,
+    i18n: parsed.i18n || baseMeta.i18n,
     analyzedBy: ai.mode === 'cli' ? `CLI:${ai.cliRuntime}` : `API:${ai.apiModel}`,
   };
 }
