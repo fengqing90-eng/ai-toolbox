@@ -11,6 +11,10 @@
 
 [简体中文](README.md) · [English](README.en.md)
 
+<br/>
+
+<img src="docs/screenshots/dashboard-dark-zh.png" alt="我的AI工具箱 OLED 深色主界面" width="100%" />
+
 </div>
 
 ---
@@ -33,6 +37,18 @@ AI 工具每天层出不穷，但装完往往只停留在某一次对话记忆�
 - **实时状态检测**：自动检查本机命令版本与项目安装路径，真实区分「已安装」与「收藏待装」。
 - **三端共用一套底座**：全局 CLI（适配 Cursor / Codex / Claude Code 等 AI 助手）、本地可视化 Web 面板（深浅主题 + 中英文切换），以及支持 iframe 嵌入的 HTTP API。
 - **零外部依赖**：基于 Node.js 20+ 原生能力运行，克隆即用。
+
+---
+
+## 界面预览
+
+| 英文 & 浅色模式 | 一键安装 & AI 辅助工作台 |
+|---|---|
+| ![English Light Mode](docs/screenshots/dashboard-light-en.png) | ![Install Workbench](docs/screenshots/install-workbench.png) |
+
+**本机设置（AI 引擎 + 自定义个人 Git 数据仓）：**
+
+<img src="docs/screenshots/settings-modal.png" alt="本机设置弹窗：AI 引擎与自定义 Git 数据仓同步" width="88%" />
 
 ---
 
