@@ -432,6 +432,12 @@
     </div>
   </div>
 
+  <!-- 页面内双语 Toast 提示条（替代原生 alert，支持可点击 PR 链接） -->
+  <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite">
+    <div id="toastContent" class="toast-content"></div>
+    <button type="button" id="closeToastBtn" class="icon-btn" aria-label="Close">✕</button>
+  </div>
+
   <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>

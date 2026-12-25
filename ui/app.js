@@ -580,13 +580,33 @@ document.getElementById('themeToggleBtn').addEventListener('click', () => {
   applyTheme(cur === 'dark' ? 'light' : 'dark');
 });
 
+let toastTimerId = null;
+
+function showToast({ message, linkUrl = '', linkLabel = '', isError = false, duration = 7000 }) {
+  const banner = document.getElementById('toastBanner');
+  const content = document.getElementById('toastContent');
+  if (!banner || !content) return;
+  if (toastTimerId) clearTimeout(toastTimerId);
+  banner.classList.toggle('is-error', Boolean(isError));
+  const linkHtml = linkUrl
+    ? `<a href="${escapeHtml(linkUrl)}" target="_blank" rel="noreferrer">${escapeHtml(linkLabel || linkUrl)}</a>`
+    : '';
+  content.innerHTML = `<span>${escapeHtml(message)}</span>${linkHtml}`;
+  banner.classList.remove('hidden');
+  toastTimerId = setTimeout(() => banner.classList.add('hidden'), duration);
+}
+
+document.getElementById('closeToastBtn')?.addEventListener('click', () => {
+  document.getElementById('toastBanner')?.classList.add('hidden');
+});
+
 document.getElementById('gitSyncBtn').addEventListener('click', async () => {
   if (!state.git?.remoteUrl) {
     openSettingsModal();
     return;
   }
   if (!state.git?.dirty) {
-    window.alert(t('alertNoChanges'));
+    showToast({ message: t('alertNoChanges') });
     return;
   }
   if (!window.confirm(t('confirmSyncPrompt', { n: state.git.changedCount || 1 }))) return;
@@ -598,10 +618,18 @@ document.getElementById('gitSyncBtn').addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || data.error || 'Sync failed');
     await loadData();
-    window.alert(data.prUrl ? `${data.message}\nPR: ${data.prUrl}` : data.message);
+    const msg = data.prUrl
+      ? t('toastSyncedPr', { branch: data.branch || '' })
+      : t('toastSyncedDirect', { branch: data.branch || 'main' });
+    showToast({
+      message: msg,
+      linkUrl: data.prUrl || '',
+      linkLabel: data.prUrl ? `${t('toastOpenPr')}: ${data.prUrl}` : '',
+      duration: 10000,
+    });
   } catch (err) {
     label.textContent = prev;
-    window.alert(err.message);
+    showToast({ message: err.message, isError: true, duration: 9000 });
   }
 });
 

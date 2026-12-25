@@ -1229,6 +1229,41 @@ body.embed-mode .main-container {
   gap: 12px;
 }
 
+.toast-banner {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 90;
+  max-width: 480px;
+  background: var(--color-card);
+  color: var(--color-foreground);
+  border: 1px solid var(--badge-installed-border);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px 12px 16px;
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.toast-banner.is-error {
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.toast-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  word-break: break-word;
+}
+
+.toast-content a {
+  color: #38bdf8;
+  text-decoration: underline;
+}
+
 @media (max-width: 900px) {
   .cards-grid {
     grid-template-columns: 1fr;
