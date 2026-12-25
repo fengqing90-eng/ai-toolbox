@@ -7,6 +7,8 @@ const state = {
   config: null,
   availableClis: [],
   parsedTool: null,
+  parseRunning: false,
+  parseElapsed: '00:00',
   filter: 'all',
   typeFilter: 'all',
   query: '',
@@ -320,8 +322,14 @@ function renderCards() {
           <div class="card-footer">
             <span class="card-meta">${escapeHtml(metaParts.join(' · '))}</span>
             <div class="card-actions">
-              <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}">${escapeHtml(t('btnDetail'))}</button>
-              <button type="button" class="btn btn-primary btn-sm" data-open="${escapeHtml(tool.id)}">${escapeHtml(t('btnInstall'))}</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}" data-focus="top">${escapeHtml(t('btnDetail'))}</button>
+              <button type="button" class="btn ${isInstalled ? 'btn-secondary' : 'btn-primary'} btn-sm" data-open="${escapeHtml(tool.id)}" data-focus="workbench">${escapeHtml(
+                !isInstalled
+                  ? t('btnInstall')
+                  : (tool.targets || []).some((tgt) => tgt.scope === 'project' || tgt.scope === 'bot')
+                    ? t('btnInstallMore')
+                    : t('btnManageInstall')
+              )}</button>
             </div>
           </div>
         </article>
@@ -332,15 +340,22 @@ function renderCards() {
   grid.querySelectorAll('[data-open]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tool = state.tools.find((item) => item.id === btn.dataset.open);
-      if (tool) openDetailDrawer(tool);
+      if (tool) openDetailDrawer(tool, btn.dataset.focus === 'workbench');
     });
   });
 }
 
-function openDetailDrawer(tool) {
+function openDetailDrawer(tool, focusWorkbench = false) {
   state.activeToolId = tool.id;
   renderDetailDrawer(tool);
   document.getElementById('detailModal').classList.remove('hidden');
+  if (focusWorkbench) {
+    requestAnimationFrame(() => {
+      document.getElementById('workbenchSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  } else {
+    document.getElementById('detailBody').scrollTop = 0;
+  }
   document.getElementById('closeDetailBtn').focus();
 }
 
@@ -434,7 +449,7 @@ function renderDetailDrawer(tool) {
       }
     </div>
 
-    <div class="detail-section">
+    <div class="detail-section" id="workbenchSection">
       <h3>${escapeHtml(t('secWorkbench'))}</h3>
       <div class="recipe-status-list">${recipeStatusHtml}</div>
       <div class="install-box">
@@ -698,15 +713,40 @@ function stopStreamTimer() {
   }
 }
 
+function updateTopbarAddButton() {
+  const btn = document.getElementById('openAddBtn');
+  if (!btn) return;
+  const span = btn.querySelector('span');
+  if (!span) return;
+  btn.classList.remove('btn-parsing');
+  if (state.parseRunning) {
+    btn.classList.add('btn-parsing');
+    span.textContent = t('topbarParsing', { time: state.parseElapsed || '00:00' });
+  } else if (state.parsedTool && addModal.classList.contains('hidden')) {
+    btn.classList.add('btn-parsing');
+    span.textContent = t('topbarParseDone');
+  } else {
+    span.textContent = t('btnAddTool');
+  }
+  const cancelBtn = document.getElementById('cancelAddBtn');
+  if (cancelBtn) {
+    cancelBtn.textContent = state.parseRunning ? t('btnBgRun') : t('btnCancel');
+  }
+}
+
 function startStreamTimer() {
   stopStreamTimer();
   const startedAt = Date.now();
+  state.parseElapsed = '00:00';
   parseStreamTimer.textContent = '00:00';
+  updateTopbarAddButton();
   streamTimerId = setInterval(() => {
     const sec = Math.floor((Date.now() - startedAt) / 1000);
     const mm = String(Math.floor(sec / 60)).padStart(2, '0');
     const ss = String(sec % 60).padStart(2, '0');
-    parseStreamTimer.textContent = `${mm}:${ss}`;
+    state.parseElapsed = `${mm}:${ss}`;
+    parseStreamTimer.textContent = state.parseElapsed;
+    updateTopbarAddButton();
   }, 500);
 }
 
@@ -767,30 +807,41 @@ function renderParsedPreview(data) {
   parsedPreview.classList.remove('hidden');
 }
 
-function closeAddModal() {
+// 关闭弹窗仅收起视图；如果正在解析或有未保存结果，保留全部过程与结果不丢失
+function closeAddModal(forceReset = false) {
   addModal.classList.add('hidden');
   addFormError.classList.add('hidden');
-  addDialogBox.classList.remove('is-maximized');
-  resetStreamPanel();
-  state.parsedTool = null;
-  renderParsedPreview(null);
+  if (forceReset && !state.parseRunning) {
+    addDialogBox.classList.remove('is-maximized');
+    resetStreamPanel();
+    addForm.reset();
+    state.parsedTool = null;
+    renderParsedPreview(null);
+  }
+  updateTopbarAddButton();
 }
 
 document.getElementById('openAddBtn').addEventListener('click', () => {
-  addForm.reset();
-  addFormError.classList.add('hidden');
-  addDialogBox.classList.remove('is-maximized');
-  resetStreamPanel();
-  state.parsedTool = null;
-  renderParsedPreview(null);
-  advancedDetails.open = false;
+  // 正在解析中或已有未保存结果时，直接恢复原弹窗现场；否则全新打开
+  if (!state.parseRunning && !state.parsedTool) {
+    addForm.reset();
+    addFormError.classList.add('hidden');
+    addDialogBox.classList.remove('is-maximized');
+    resetStreamPanel();
+    renderParsedPreview(null);
+    advancedDetails.open = false;
+  }
   addModal.classList.remove('hidden');
+  updateTopbarAddButton();
   document.getElementById('ghRepoInput').focus();
 });
-document.getElementById('closeAddBtn').addEventListener('click', closeAddModal);
-document.getElementById('cancelAddBtn').addEventListener('click', closeAddModal);
+document.getElementById('closeAddBtn').addEventListener('click', () => closeAddModal(false));
+document.getElementById('cancelAddBtn').addEventListener('click', () => {
+  // 解析中点“收起到后台”仅隐藏；空闲时点“取消”清空并关闭
+  closeAddModal(!state.parseRunning);
+});
 addModal.addEventListener('click', (e) => {
-  if (e.target.id === 'addModal') closeAddModal();
+  if (e.target.id === 'addModal') closeAddModal(false);
 });
 
 function populateAddFormFromParsed(data) {
@@ -825,6 +876,7 @@ async function handleParseGithub(useAi = false) {
   const aiBtn = document.getElementById('aiAnalyzeBtn');
   const activeBtn = useAi ? aiBtn : ruleBtn;
   const prevText = activeBtn.textContent;
+  state.parseRunning = true;
   ruleBtn.disabled = true;
   aiBtn.disabled = true;
   activeBtn.textContent = t('parsing');
@@ -903,6 +955,13 @@ async function handleParseGithub(useAi = false) {
     parseStreamLog.classList.add('hidden');
     toggleStreamLogBtn.textContent = t('btnShowLog');
     populateAddFormFromParsed(finalResult);
+    // 如果用户在解析过程中收起了弹窗，给出 Toast 提示方便回来确认保存
+    if (addModal.classList.contains('hidden')) {
+      showToast({
+        message: t('toastParseReady', { name: finalResult.name || finalResult.id }),
+        duration: 9000,
+      });
+    }
   } catch (err) {
     parseStreamDot.classList.remove('is-running');
     parseStreamDot.classList.add('is-error');
@@ -911,10 +970,12 @@ async function handleParseGithub(useAi = false) {
     addFormError.textContent = err.message;
     addFormError.classList.remove('hidden');
   } finally {
+    state.parseRunning = false;
     stopStreamTimer();
     ruleBtn.disabled = false;
     aiBtn.disabled = false;
     activeBtn.textContent = prevText;
+    updateTopbarAddButton();
   }
 }
 
@@ -983,7 +1044,7 @@ addForm.addEventListener('submit', async (e) => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Save failed');
-    closeAddModal();
+    closeAddModal(true);
     await loadData();
   } catch (err) {
     addFormError.textContent = err.message;

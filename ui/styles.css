@@ -798,6 +798,12 @@ body.embed-mode .main-container {
   opacity: 0.92;
 }
 
+.btn-parsing {
+  background: var(--badge-biz-bg);
+  color: var(--badge-biz-fg);
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
 .drawer-header {
   padding: 18px 22px;
   border-bottom: 1px solid var(--color-border);
