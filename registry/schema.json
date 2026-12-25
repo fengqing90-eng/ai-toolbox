@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Toolbox Tool Manifest",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "type",
+    "category",
+    "summary",
+    "repo",
+    "applicableTo",
+    "canEmbedInProject",
+    "targets"
+  ],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string" },
+    "type": {
+      "type": "string",
+      "enum": ["skill", "cli-tool", "sandbox-agent", "mcp", "sdk-package", "template"]
+    },
+    "category": { "type": "string" },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string" },
+    "repo": { "type": "string" },
+    "homepage": { "type": "string" },
+    "license": { "type": "string" },
+    "addedAt": { "type": "string" },
+    "applicableTo": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["ade", "business"] }
+    },
+    "canEmbedInProject": { "type": "boolean" },
+    "projectIntegrationNote": { "type": "string" },
+    "businessIntegration": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string" },
+        "summary": { "type": "string" }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "scope", "env", "installCmd"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "scope": { "type": "string", "enum": ["global", "project", "bot", "service"] },
+          "env": { "type": "string", "enum": ["ade", "business", "both"] },
+          "detectCmd": { "type": "string" },
+          "detectPath": { "type": "string" },
+          "versionCmd": { "type": "string" },
+          "installCmd": { "type": "string" },
+          "requiresConfirm": { "type": "boolean" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "usage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "command"],
+        "properties": {
+          "title": { "type": "string" },
+          "command": { "type": "string" }
+        }
+      }
+    },
+    "notes": { "type": "string" }
+  }
+}

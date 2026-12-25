@@ -1,0 +1,17 @@
+{
+  "name": "ai-toolbox",
+  "version": "1.0.0",
+  "description": "个人 AI 工具与技能注册表：统一收录、自动状态检测、一键安装到本机/项目/Orca Bot，并提供可视化面板与 HTTP API。",
+  "type": "module",
+  "bin": {
+    "toolbox": "./bin/toolbox.mjs"
+  },
+  "scripts": {
+    "list": "node ./bin/toolbox.mjs list",
+    "ui": "node ./bin/toolbox.mjs ui",
+    "sync-docs": "node ./bin/toolbox.mjs sync-docs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

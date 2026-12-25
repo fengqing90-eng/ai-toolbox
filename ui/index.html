@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Toolbox — 个人 AI 工具与技能收纳盒</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <div class="brand-icon">TB</div>
+        <div>
+          <h1>AI Toolbox</h1>
+          <p class="brand-sub">AI 工具 / Skill / 沙箱 Agent 统一注册与一键安装中心</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="refreshBtn" class="btn btn-secondary">刷新状态</button>
+        <button id="openAddBtn" class="btn btn-primary">+ 收录新工具</button>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- 统计概览 -->
+      <section class="stats-grid" id="statsGrid">
+        <div class="stat-card">
+          <div class="stat-label">已收录工具</div>
+          <div class="stat-value" id="statTotal">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">本机已安装</div>
+          <div class="stat-value accent-green" id="statInstalled">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">可集成进业务项目</div>
+          <div class="stat-value accent-blue" id="statEmbeddable">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">本机项目 / Orca Bots</div>
+          <div class="stat-value" id="statTargets">-</div>
+        </div>
+      </section>
+
+      <!-- 搜索与筛选 -->
+      <section class="toolbar">
+        <div class="search-box">
+          <input id="searchInput" type="search" placeholder="按名称、用途、分类、标签搜索（例如：抓包、UI、沙箱、Designer）..." />
+        </div>
+        <div class="filter-row">
+          <div class="filter-group" id="envFilters">
+            <button class="chip active" data-filter="all">全部</button>
+            <button class="chip" data-filter="installed">仅已安装</button>
+            <button class="chip" data-filter="ade">IDE / ADE</button>
+            <button class="chip" data-filter="business">业务系统可用</button>
+            <button class="chip" data-filter="embed">可直接进项目</button>
+          </div>
+          <select id="typeFilter" class="select-input">
+            <option value="all">全部类型</option>
+            <option value="skill">Skill 技能</option>
+            <option value="cli-tool">本机 CLI / 程序</option>
+            <option value="sandbox-agent">隔离沙箱 Agent</option>
+            <option value="mcp">MCP 服务</option>
+            <option value="sdk-package">SDK / 依赖包</option>
+            <option value="template">项目模板</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- 工具卡片列表 -->
+      <section id="cardsGrid" class="cards-grid"></section>
+      <div id="emptyState" class="empty-state hidden">没有找到匹配的工具，试试换个关键词或点击右上角「+ 收录新工具」。</div>
+    </main>
+  </div>
+
+  <!-- 详情与一键安装抽屉 -->
+  <div id="detailModal" class="modal-backdrop hidden">
+    <div class="drawer">
+      <div class="drawer-header">
+        <div>
+          <div class="drawer-badges" id="detailBadges"></div>
+          <h2 id="detailTitle"></h2>
+        </div>
+        <button class="icon-btn" id="closeDetailBtn" title="关闭">✕</button>
+      </div>
+      <div class="drawer-body" id="detailBody"></div>
+    </div>
+  </div>
+
+  <!-- 收录新工具弹窗 -->
+  <div id="addModal" class="modal-backdrop hidden">
+    <div class="dialog">
+      <div class="drawer-header">
+        <h2>收录新工具</h2>
+        <button class="icon-btn" id="closeAddBtn" title="关闭">✕</button>
+      </div>
+      <form id="addForm" class="form-body">
+        <div class="github-fetch-row">
+          <input id="ghRepoInput" type="text" placeholder="输入 GitHub 仓库（如 owner/repo 或完整链接）" />
+          <button type="button" id="fetchGhBtn" class="btn btn-secondary">拉取 GitHub 信息</button>
+        </div>
+        <div class="form-grid">
+          <label>
+            <span>工具 ID（英文小写+连字符）*</span>
+            <input name="id" required placeholder="例如 my-ai-tool" />
+          </label>
+          <label>
+            <span>显示名称 *</span>
+            <input name="name" required placeholder="例如 My AI Tool" />
+          </label>
+          <label>
+            <span>工具类型</span>
+            <select name="type">
+              <option value="cli-tool">本机 CLI / 程序</option>
+              <option value="skill">Skill 技能</option>
+              <option value="sandbox-agent">隔离沙箱 Agent</option>
+              <option value="mcp">MCP 服务</option>
+              <option value="sdk-package">SDK / 依赖包</option>
+              <option value="template">项目模板</option>
+            </select>
+          </label>
+          <label>
+            <span>分类</span>
+            <input name="category" placeholder="例如 前端设计 / 数据采集 / 效率工具" value="AI 工具" />
+          </label>
+        </div>
+        <label>
+          <span>一句话定位 *</span>
+          <textarea name="summary" rows="2" required placeholder="这东西是干什么的、最适合什么场景"></textarea>
+        </label>
+        <div class="form-grid">
+          <label>
+            <span>仓库链接</span>
+            <input name="repo" placeholder="https://github.com/..." />
+          </label>
+          <label>
+            <span>标签（逗号分隔）</span>
+            <input name="tags" placeholder="agent, cli, frontend" />
+          </label>
+        </div>
+        <div class="checkbox-row">
+          <label class="inline-check"><input type="checkbox" name="envAde" checked /> 适用于 IDE / ADE</label>
+          <label class="inline-check"><input type="checkbox" name="envBiz" /> 适用于业务系统</label>
+          <label class="inline-check"><input type="checkbox" name="canEmbedInProject" /> 可直接集成到项目</label>
+        </div>
+        <div class="form-grid">
+          <label>
+            <span>默认安装目标类型</span>
+            <select name="targetScope">
+              <option value="global">本机全局（global）</option>
+              <option value="project">指定业务项目（project）</option>
+              <option value="bot">指定 Orca Bot（bot）</option>
+            </select>
+          </label>
+          <label>
+            <span>安装状态检测命令（可选）</span>
+            <input name="detectCmd" placeholder="例如 command -v xxx >/dev/null 2>&1" />
+          </label>
+        </div>
+        <label>
+          <span>一键安装命令（项目目录可用 {{TARGET_DIR}}，Bot 可用 {{BOT_SKILLS_DIR}}）</span>
+          <input name="installCmd" placeholder="例如 uv tool install xxx 或 npm install -g xxx" />
+        </label>
+        <label>
+          <span>项目/业务集成说明与个人备注</span>
+          <textarea name="notes" rows="2" placeholder="怎么用、适合哪个项目、注意事项"></textarea>
+        </label>
+        <div id="addFormError" class="error-text hidden"></div>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-secondary" id="cancelAddBtn">取消</button>
+          <button type="submit" class="btn btn-primary">保存到收纳盒</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
