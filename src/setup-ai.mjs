@@ -1,24 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { getDataPaths } from './config.mjs';
 import { REPO_ROOT } from './registry.mjs';
+import { syncRouterFile, syncSharedSkillSymlinks } from './router.mjs';
 
 const MARKER_START = '<!-- my-ai-toolbox:start -->';
 const MARKER_END = '<!-- my-ai-toolbox:end -->';
 
-const RULE_SNIPPET = `${MARKER_START}
+function buildRuleSnippet() {
+  const { routerFile } = getDataPaths();
+  return `${MARKER_START}
 ## 我的AI工具箱 (My AI Toolbox)
 
-需要找现成 AI 工具/Skill/MCP/SDK、做新项目技术选型、给项目安装集成能力，或刚发现/安装新 AI 工具时，优先通过本机 \`toolbox\` CLI 查询和登记（\`toolbox list --json\` / \`toolbox search <关键词> --json\` / \`toolbox show <id>\` / \`toolbox install <id>\`），并先读 \`ai-toolbox\` 技能说明，不要只靠记忆猜测。
+本机维护统一的 AI 工具与共享 Skill 注册表，自动路由表位于 \`${routerFile}\`：
+- 遇到需要找现成 AI 工具/Skill/MCP/SDK、用户点名已收录工具、做新项目选型或安装能力时，**先读 \`${routerFile}\`**（或运行 \`toolbox search <关键词> --json\` / \`toolbox list --json\`）精准定位。
+- **本机共享型（shared）** Skill / CLI 本机只装一份共用，直接读取路由表给出的唯一 \`SKILL.md\` 路径或命令使用，不要往每个业务项目重复拷贝。
+- **项目内嵌型（project）**（SDK / 模板）按 \`toolbox show <id>\` 配方集成进当前项目。
+- 刚发现、自建或安装新工具/Skill 时，用 \`toolbox add --from-github <repo>\` 或 \`toolbox add --from-local <目录>\` 登记进去。
 ${MARKER_END}`;
-
-const CURSOR_MDC = `---
-description: 我的AI工具箱 (My AI Toolbox) 全局入口：找工具、项目选型、安装技能/SDK 或收录新工具时优先查 toolbox
-alwaysApply: true
----
-
-${RULE_SNIPPET}
-`;
+}
 
 /**
  * 幂等写入或更新带标记的 Markdown 规则段（重复运行不会重复追加）
@@ -92,7 +93,29 @@ export function setupLocalAiClients({ dryRun = false } = {}) {
     throw new Error(`Bundled skill not found: ${skillSource}`);
   }
 
+  const ruleSnippet = buildRuleSnippet();
+  const cursorMdc = `---
+description: 我的AI工具箱 (My AI Toolbox) 全局路由入口：按自动路由表定位共享 Skill、本机工具与项目集成配方
+alwaysApply: true
+---
+
+${ruleSnippet}
+`;
+
   const results = [];
+
+  // 0. 同步所有本机共享型 Skill 软链并刷新自动路由表 ~/.ai-toolbox/ROUTER.md
+  let routerInfo = null;
+  let sharedLinks = [];
+  if (!dryRun) {
+    sharedLinks = syncSharedSkillSymlinks();
+    routerInfo = syncRouterFile();
+    results.push({
+      client: 'Auto Router Table',
+      target: routerInfo.routerFile,
+      action: `synced (${routerInfo.count} tools, ${sharedLinks.length} shared skill links)`,
+    });
+  }
 
   // 1. 通用 Agent Skills 目录（Codex / Antigravity / OpenClaw 均原生识别）
   const agentsSkillsDir = path.join(home, '.agents', 'skills');
@@ -106,10 +129,10 @@ export function setupLocalAiClients({ dryRun = false } = {}) {
   if (fs.existsSync(cursorDir)) {
     const mdcPath = path.join(cursorDir, 'rules', 'my-ai-toolbox.mdc');
     const prev = fs.existsSync(mdcPath) ? fs.readFileSync(mdcPath, 'utf8') : '';
-    const changed = prev !== CURSOR_MDC;
+    const changed = prev !== cursorMdc;
     if (!dryRun && changed) {
       fs.mkdirSync(path.dirname(mdcPath), { recursive: true });
-      fs.writeFileSync(mdcPath, CURSOR_MDC, 'utf8');
+      fs.writeFileSync(mdcPath, cursorMdc, 'utf8');
     }
     results.push({
       client: 'Cursor',
@@ -121,14 +144,14 @@ export function setupLocalAiClients({ dryRun = false } = {}) {
   // 3. Codex 全局指令
   const codexDir = path.join(home, '.codex');
   if (fs.existsSync(codexDir)) {
-    const r = upsertMarkedBlock(path.join(codexDir, 'AGENTS.md'), RULE_SNIPPET, dryRun);
+    const r = upsertMarkedBlock(path.join(codexDir, 'AGENTS.md'), ruleSnippet, dryRun);
     results.push({ client: 'Codex', target: r.filePath, action: r.action });
   }
 
   // 4. Antigravity / Gemini 全局指令
   const geminiDir = path.join(home, '.gemini');
   if (fs.existsSync(geminiDir)) {
-    const r = upsertMarkedBlock(path.join(geminiDir, 'GEMINI.md'), RULE_SNIPPET, dryRun);
+    const r = upsertMarkedBlock(path.join(geminiDir, 'GEMINI.md'), ruleSnippet, dryRun);
     results.push({ client: 'Antigravity / Gemini', target: r.filePath, action: r.action });
   }
 
@@ -137,9 +160,9 @@ export function setupLocalAiClients({ dryRun = false } = {}) {
   if (fs.existsSync(claudeDir)) {
     const s = ensureSymlink(skillSource, path.join(claudeDir, 'skills', 'ai-toolbox'), dryRun);
     results.push({ client: 'Claude Code Skill', target: s.linkPath, action: s.action });
-    const r = upsertMarkedBlock(path.join(claudeDir, 'CLAUDE.md'), RULE_SNIPPET, dryRun);
+    const r = upsertMarkedBlock(path.join(claudeDir, 'CLAUDE.md'), ruleSnippet, dryRun);
     results.push({ client: 'Claude Code Rules', target: r.filePath, action: r.action });
   }
 
-  return { dryRun, skillSource, results };
+  return { dryRun, skillSource, router: routerInfo, sharedLinks, results };
 }

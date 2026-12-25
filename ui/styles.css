@@ -1073,6 +1073,34 @@ body.embed-mode .main-container {
   border-radius: 4px;
 }
 
+.source-tabs {
+  flex-shrink: 0;
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  align-self: flex-start;
+}
+
+.source-tab {
+  border: none;
+  background: transparent;
+  color: var(--color-muted-foreground);
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.source-tab.active {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
 .stream-panel {
   flex-shrink: 0;
   background: var(--code-bg);

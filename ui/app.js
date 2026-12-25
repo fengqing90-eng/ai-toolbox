@@ -7,6 +7,7 @@ const state = {
   config: null,
   availableClis: [],
   parsedTool: null,
+  addSourceMode: 'github', // 'github' | 'local'
   parseRunning: false,
   parseElapsed: '00:00',
   filter: 'all',
@@ -61,6 +62,10 @@ function applyLanguage(lang) {
   if (ghInput) ghInput.placeholder = t('ghInputPlaceholder');
   const notesInput = document.getElementById('fieldNotes');
   if (notesInput) notesInput.placeholder = t('notesPlaceholder');
+  const localPathInput = document.getElementById('localSkillPathInput');
+  if (localPathInput) localPathInput.placeholder = t('localPathPlaceholder');
+  const localTriggersInput = document.getElementById('localTriggersInput');
+  if (localTriggersInput) localTriggersInput.placeholder = t('localTriggersPlaceholder');
   const langBtn = document.getElementById('langToggleBtn');
   if (langBtn) langBtn.textContent = t('langSwitch');
   const apiHint = document.getElementById('apiHintText');
@@ -134,6 +139,9 @@ function pickUsageTitle(tool, idx, usageItem) {
 
 function localizeLocation(loc) {
   const s = String(loc || '');
+  if (s === 'shared') {
+    return state.lang === 'en' ? 'Shared Local Store' : '本机共享库（全机共用）';
+  }
   if (s === 'global' || s === '本机全局') {
     return state.lang === 'en' ? 'Local Global' : '本机全局';
   }
@@ -272,9 +280,17 @@ function renderCards() {
       const bizBadge = (tool.applicableTo || []).includes('business')
         ? `<span class="badge badge-biz">${escapeHtml(t('badgeBusiness'))}</span>`
         : '';
-      const embedBadge = tool.canEmbedInProject
-        ? `<span class="badge badge-embed">${escapeHtml(t('badgeEmbed'))}</span>`
-        : '';
+      const deliveryMode =
+        tool.deliveryMode ||
+        (tool.type === 'sdk-package' || tool.type === 'template' ? 'project' : 'shared');
+      const deliveryBadge =
+        deliveryMode === 'shared'
+          ? `<span class="badge badge-installed">${escapeHtml(t('badgeShared'))}</span>`
+          : `<span class="badge badge-embed">${escapeHtml(t('badgePerProject'))}</span>`;
+      const embedBadge =
+        deliveryMode === 'shared' && tool.canEmbedInProject
+          ? `<span class="badge badge-embed">${escapeHtml(t('badgeEmbed'))}</span>`
+          : '';
       const updateBadge = hasUpdate
         ? `<span class="badge badge-biz">${escapeHtml(t('updateAvailable', { v: latestVer }))}</span>`
         : '';
@@ -310,6 +326,7 @@ function renderCards() {
 
           <div class="badge-row">
             <span class="badge badge-type">${escapeHtml(typeLabel)}</span>
+            ${deliveryBadge}
             ${embedBadge}
             ${bizBadge}
             ${updateBadge}
@@ -768,6 +785,59 @@ document.getElementById('toggleAddMaxBtn').addEventListener('click', () => {
   addDialogBox.classList.toggle('is-maximized');
 });
 
+function setAddSourceMode(mode) {
+  state.addSourceMode = mode === 'local' ? 'local' : 'github';
+  const isLocal = state.addSourceMode === 'local';
+  document.getElementById('tabSourceGithub').classList.toggle('active', !isLocal);
+  document.getElementById('tabSourceGithub').setAttribute('aria-selected', String(!isLocal));
+  document.getElementById('tabSourceLocal').classList.toggle('active', isLocal);
+  document.getElementById('tabSourceLocal').setAttribute('aria-selected', String(isLocal));
+  document.getElementById('githubSourcePane').classList.toggle('hidden', isLocal);
+  document.getElementById('localSourcePane').classList.toggle('hidden', !isLocal);
+  addFormError.classList.add('hidden');
+}
+
+document.getElementById('tabSourceGithub').addEventListener('click', () => setAddSourceMode('github'));
+document.getElementById('tabSourceLocal').addEventListener('click', () => setAddSourceMode('local'));
+
+async function handleInspectLocalSkill() {
+  const inputPath = document.getElementById('localSkillPathInput').value.trim();
+  if (!inputPath) {
+    addFormError.textContent = t('errEnterLocalPath');
+    addFormError.classList.remove('hidden');
+    return;
+  }
+  addFormError.classList.add('hidden');
+  const btn = document.getElementById('inspectLocalBtn');
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('parsing');
+  try {
+    const res = await fetch(`/api/local-skill?path=${encodeURIComponent(inputPath)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Read failed');
+    populateAddFormFromParsed(data);
+    const triggersInput = document.getElementById('localTriggersInput');
+    if (triggersInput && !triggersInput.value.trim()) {
+      triggersInput.value = (data.triggers || []).join(', ');
+    }
+  } catch (err) {
+    addFormError.textContent = err.message;
+    addFormError.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+}
+
+document.getElementById('inspectLocalBtn').addEventListener('click', handleInspectLocalSkill);
+document.getElementById('localSkillPathInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    handleInspectLocalSkill();
+  }
+});
+
 function renderParsedPreview(data) {
   if (!data) {
     parsedPreview.classList.add('hidden');
@@ -992,6 +1062,47 @@ addForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   addFormError.classList.add('hidden');
 
+  // 模式 B：收录本机自建 Skill
+  if (state.addSourceMode === 'local') {
+    const sourcePath = document.getElementById('localSkillPathInput').value.trim();
+    if (!sourcePath) {
+      addFormError.textContent = t('errEnterLocalPath');
+      addFormError.classList.remove('hidden');
+      return;
+    }
+    const fd = new FormData(addForm);
+    try {
+      const res = await fetch('/api/tools/local', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourcePath,
+          storageMode: fd.get('localStorageMode') || 'link',
+          id: fd.get('id') || undefined,
+          name: fd.get('name') || undefined,
+          category: fd.get('category') || undefined,
+          summary: fd.get('summary') || undefined,
+          triggers: fd.get('localTriggers') || '',
+          tags: fd.get('tags') || '',
+          notes: fd.get('notes') || '',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Save failed');
+      closeAddModal(true);
+      await loadData();
+      showToast({
+        message: state.lang === 'en'
+          ? `Registered local skill "${data.name}" and updated auto-router.`
+          : `已收录自建技能「${data.name}」，全局共享软链与自动路由表已更新`,
+      });
+    } catch (err) {
+      addFormError.textContent = err.message;
+      addFormError.classList.remove('hidden');
+    }
+    return;
+  }
+
   if (!addForm.elements.id.value.trim() && document.getElementById('ghRepoInput').value.trim()) {
     await handleParseGithub(false);
     if (!addForm.elements.id.value.trim()) return;
@@ -1105,6 +1216,12 @@ async function openSettingsModal() {
   document.getElementById('cfgGitSyncMode').value = cfg.git?.syncMode || 'pr';
   document.getElementById('cfgWorkspaceDirs').value = (cfg.workspaceDirs || []).join(', ');
   document.getElementById('configPathHint').textContent = cfg.configFile || '';
+  const routerHint = document.getElementById('routerPathHint');
+  if (routerHint) {
+    routerHint.textContent = data.routerFile
+      ? `Router: ${data.routerFile} · Shared Skills: ${data.storeSkillsDir}`
+      : '';
+  }
 
   syncSettingsAiVisibility();
   settingsModal.classList.remove('hidden');
@@ -1227,6 +1344,23 @@ document.getElementById('pushGitBtn').addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Sync failed');
     hint.textContent = data.prUrl ? `${data.message} (${data.prUrl})` : data.message;
+    await loadData();
+  } catch (err) {
+    hint.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById('syncRouterBtn').addEventListener('click', async () => {
+  const hint = document.getElementById('gitActionResult');
+  hint.textContent = '...';
+  try {
+    const res = await fetch('/api/router/sync', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Sync router failed');
+    hint.textContent =
+      state.lang === 'en'
+        ? `Updated ${data.routerFile} (${data.toolCount} tools, ${data.symlinkCount} symlinks)`
+        : `已刷新路由表 ${data.routerFile}（共 ${data.toolCount} 项工具，同步 ${data.symlinkCount} 条共享软链）`;
     await loadData();
   } catch (err) {
     hint.textContent = `Error: ${err.message}`;

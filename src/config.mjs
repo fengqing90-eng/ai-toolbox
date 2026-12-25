@@ -163,5 +163,7 @@ export function getDataPaths(cfg = loadConfig()) {
     toolsDir: path.join(dataDir, 'tools'),
     readmeFile: path.join(dataDir, 'README.md'),
     stateFile: path.join(CONFIG_DIR, 'state.json'),
+    storeSkillsDir: path.join(CONFIG_DIR, 'store', 'skills'),
+    routerFile: path.join(CONFIG_DIR, 'ROUTER.md'),
   };
 }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { getDataPaths } from './config.mjs';
 import { buildShellEnv, shellQuote } from './shell.mjs';
 import {
   discoverOrcaBots,
@@ -9,6 +10,7 @@ import {
   loadLocalState,
   saveLocalState,
 } from './registry.mjs';
+import { syncRouterFile, syncSharedSkillSymlinks } from './router.mjs';
 
 export { shellQuote };
 
@@ -30,11 +32,14 @@ export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
     throw new Error(`Install recipe not found: ${targetId}`);
   }
 
-  let command = target.installCmd;
-  let locationPath = 'global';
-  let locationLabel = 'global';
+  const { storeSkillsDir } = getDataPaths();
+  let command = target.installCmd.replaceAll('{{SHARED_SKILLS_DIR}}', shellQuote(storeSkillsDir));
+  let locationPath = target.scope === 'shared' ? storeSkillsDir : 'global';
+  let locationLabel = target.scope === 'shared' ? 'shared' : 'global';
 
-  if (target.scope === 'project') {
+  if (target.scope === 'shared') {
+    fs.mkdirSync(storeSkillsDir, { recursive: true });
+  } else if (target.scope === 'project') {
     if (!projectDir) {
       throw new Error(`Target "${target.label}" requires a project directory (--dir <path>).`);
     }
@@ -150,6 +155,13 @@ export function runInstall({ toolId, targetId, projectDir, botName, dryRun = fal
           installedAt: new Date().toISOString(),
         });
         saveLocalState({ installs: filtered });
+        // 每次安装成功后自动同步共享 Skill 软链并刷新路由表 ~/.ai-toolbox/ROUTER.md
+        try {
+          syncSharedSkillSymlinks();
+          syncRouterFile();
+        } catch {
+          // 不阻断主安装返回
+        }
       }
       resolve({
         ok,

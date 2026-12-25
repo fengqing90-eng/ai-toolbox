@@ -33,7 +33,8 @@ New AI tools ship every day, yet most installs stay trapped inside a single chat
 ## Core Features
 
 - **Clean App / Data Separation**: This repository holds zero personal data. Your personal cards live in `~/.ai-toolbox/data` and sync to any private Git remote (GitHub / GitLab / internal Git).
-- **Fast Rule Parser + Configurable AI Engine**: Paste a GitHub URL for instant zero-LLM parsing via local `gh`; optionally configure a local AI CLI (`codex`, `claude`, `pi`, `gemini`, or custom template) or an OpenAI-compatible API in Settings for **AI Deep Parse** and **AI-Assisted Install / Troubleshooting**.
+- **Single-Source Shared Store + Auto-Router**: Shared capabilities (Skills / CLIs / MCPs / Sandboxes) install **once** into `~/.ai-toolbox/store/skills` and symlink globally to all AI clients while auto-maintaining `~/.ai-toolbox/ROUTER.md` so any IDE/ADE session locates them instantly; only project-bound code (SDKs / templates) embeds into individual repos.
+- **GitHub Repos & Your Own Local Skills**: Register GitHub repos via fast rule parse or configurable AI deep parse/install, or register your own local Skills (auto-reads `SKILL.md`, symlinked live or copied into the shared store).
 - **Live Status Inspection**: Checks real local binary versions and project install paths instead of relying on stale notes.
 - **Three Interfaces, One Core**: Global CLI (ready for Cursor / Codex / Claude Code and other AI assistants), local Visual Web Dashboard (Dark/Light + EN/ZH toggle), and iframe-embeddable HTTP APIs.
 - **Zero External Dependencies**: Runs natively on Node.js 20+ with no build step.
@@ -49,6 +50,38 @@ New AI tools ship every day, yet most installs stay trapped inside a single chat
 | One-Click Install & AI Assist Workbench | Local Settings (AI Engine & Custom Git Repo) |
 |---|---|
 | ![Install Workbench](docs/screenshots/install-workbench.png) | ![Settings Modal](docs/screenshots/settings-modal.png) |
+
+---
+
+## How It Works & Workflow
+
+### Core Principle: Single-Source Shared Store + Auto-Router
+
+1. **Two Delivery Modes by Nature (No Redundant Copies)**:
+   - **Shared Once (`shared`)**: Skills, CLIs, MCP servers, and sandbox Agents. Installed **once** on your machine (Skills live in `~/.ai-toolbox/store/skills/` or stay symlinked to your own local source folder) and shared across all AI clients via symlinks. Update once, synced everywhere — never duplicated across business repos.
+   - **Per-Project (`project`)**: SDKs, libraries, and code templates. Installed or embedded into a specific business repository only when that project needs to bundle/deploy it.
+2. **Auto-Maintained Dynamic Router (`~/.ai-toolbox/ROUTER.md`)**:
+   - Every time you add, install, or update a tool (GitHub or local custom Skill), the toolbox regenerates a compact routing table (`Triggers / Keywords → Shared or Project Mode → Unique Path or Command → Boundaries`).
+   - After running `toolbox setup-ai` once, Cursor / Codex / Claude Code / Antigravity automatically consult this router — **no need to keep the Web UI running** for AI sessions to discover and use your tools.
+
+### End-to-End Workflow
+
+```text
+① Register (GitHub URL or Local Custom Skill folder)
+        │  Auto-parses repo metadata / SKILL.md, classifies as `shared` or `project`
+        ▼
+② Persist & Auto-Route
+        │  Saves card to personal data repo (~/.ai-toolbox/data/tools/*.json)
+        │  Syncs global shared symlinks (~/.agents/skills, etc.) & rebuilds ~/.ai-toolbox/ROUTER.md
+        ▼
+③ Just Ask in Any IDE / ADE Session
+        │  e.g. "Design this dashboard with ui-ux-pro-max" / "Reverse-engineer this site's API"
+        ▼
+④ AI Routes to the Single Source of Truth Automatically
+        ├─ Shared & Ready       ──► Reads the unique SKILL.md or runs the local CLI directly
+        ├─ Shared & Not Installed ──► Runs `toolbox install <id>` once into shared store, then uses it
+        └─ Project-Embedded     ──► Runs `toolbox install <id> --dir <project>` into the current repo
+```
 
 ---
 
@@ -102,10 +135,12 @@ Open **Settings** in the top-right corner to optionally configure:
 toolbox list                                  # List all tools with live local status
 toolbox search <keyword> --json               # Search tools (JSON output for AI agents)
 toolbox show <tool-id>                        # Show details and install recipes
-toolbox add --from-github owner/repo [--ai]   # Register a repo (add --ai for deep parse)
+toolbox add --from-github owner/repo [--ai]   # Register a GitHub repo (add --ai for deep parse)
+toolbox add --from-local <skill-dir>          # Register a local custom Skill (shared once)
 toolbox install <tool-id> [--dir <path>] [--dry-run | --ai]
 toolbox config show                           # View local config and Git sync status
-toolbox setup-ai [--dry-run]                  # Auto-register toolbox into local AI clients
+toolbox setup-ai [--dry-run]                  # Auto-register toolbox & router into local AI clients
+toolbox sync-router                           # Rebuild ~/.ai-toolbox/ROUTER.md and shared symlinks
 toolbox pull / toolbox sync                   # Pull or push your personal Git data repo
 toolbox ui --port 4173                        # Start Web UI and HTTP API server
 ```

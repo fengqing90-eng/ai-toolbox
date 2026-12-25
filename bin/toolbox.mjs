@@ -21,6 +21,8 @@ import {
 import { resolveInstallPlan, runInstall } from '../src/installer.mjs';
 import { syncDataReadme } from '../src/docs.mjs';
 import { setupLocalAiClients } from '../src/setup-ai.mjs';
+import { registerLocalSkill } from '../src/local-skill.mjs';
+import { syncRouterFile, syncSharedSkillSymlinks } from '../src/router.mjs';
 import { startServer } from '../src/server.mjs';
 
 function parseArgs(argv) {
@@ -54,8 +56,10 @@ function printHelp() {
   toolbox show <id> [--json]
   toolbox install <id> [--target <recipeId>] [--dir <projectPath>] [--bot <botName>] [--dry-run] [--ai]
   toolbox add --from-github <owner/repo> [--ai] [--type <type>] [--category <cat>] [--summary <text>]
+  toolbox add --from-local <skillDir> [--mode link|copy] [--triggers "场景1,场景2"]
   toolbox config [show | set --git-remote <url> --ai-mode <none|cli|api> --ai-cli <codex|claude|pi> --lang <zh-CN|en> --data-dir <path>]
-  toolbox setup-ai [--dry-run] # 一键为本机 Cursor / Codex / Claude / Antigravity 挂接工具箱入口
+  toolbox setup-ai [--dry-run] # 一键为本机 Cursor / Codex / Claude / Antigravity 挂接工具箱入口与路由表
+  toolbox sync-router          # 重建 ~/.ai-toolbox/ROUTER.md 自动路由表并同步共享 Skill 软链
   toolbox sync                 # 将本机数据仓同步到已配置的个人 Git 仓库
   toolbox pull                 # 从已配置的个人 Git 仓库拉取最新工具清单
   toolbox targets [--json]
@@ -115,6 +119,13 @@ async function main() {
     }
     console.error(`Unknown config subcommand: ${sub}`);
     process.exit(1);
+  }
+
+  if (cmd === 'sync-router') {
+    const symlinks = syncSharedSkillSymlinks();
+    const router = syncRouterFile();
+    console.log(`Synced router: ${router.routerFile} (${router.count} tools, ${symlinks.length} shared skill links)`);
+    return;
   }
 
   if (cmd === 'setup-ai') {
@@ -255,6 +266,21 @@ async function main() {
   }
 
   if (cmd === 'add') {
+    if (flags['from-local']) {
+      const res = registerLocalSkill({
+        sourcePath: flags['from-local'],
+        storageMode: flags.mode === 'copy' ? 'copy' : 'link',
+        id: flags.id,
+        name: flags.name,
+        category: flags.category,
+        summary: flags.summary,
+        triggers: flags.triggers,
+        tags: flags.tags,
+        notes: flags.notes,
+      });
+      console.log(`Registered local skill "${res.tool.id}" (${res.tool.localPath}) -> router updated: ${res.router.routerFile}`);
+      return;
+    }
     let base = {
       id: flags.id || '',
       name: flags.name || '',
@@ -318,6 +344,8 @@ async function main() {
       notes: flags.notes || '',
     });
     syncDataReadme();
+    syncSharedSkillSymlinks();
+    syncRouterFile();
     console.log(`Registered ${base.id} -> ${filePath}`);
     return;
   }

@@ -192,29 +192,64 @@
       </div>
 
       <form id="addForm" class="form-body">
-        <div class="field-block">
-          <label for="ghRepoInput" data-i18n="labelGhInput"></label>
-          <div class="github-fetch-row">
-            <input id="ghRepoInput" type="text" />
-            <button type="button" id="fetchGhBtn" class="btn btn-secondary" data-i18n="btnRuleParse">快速解析（脚本）</button>
-            <button type="button" id="aiAnalyzeBtn" class="btn btn-primary" data-i18n="btnAiParse">AI 深度解析</button>
-          </div>
-          <span class="field-hint" data-i18n="parseHint"></span>
+        <!-- 来源模式切换：GitHub 开源项目 vs 本机/自建 Skill -->
+        <div class="source-tabs" role="tablist">
+          <button type="button" id="tabSourceGithub" class="source-tab active" data-source="github" role="tab" aria-selected="true" data-i18n="tabSourceGithub">GitHub 开源项目</button>
+          <button type="button" id="tabSourceLocal" class="source-tab" data-source="local" role="tab" aria-selected="false" data-i18n="tabSourceLocal">本机 / 自建 Skill</button>
         </div>
 
-        <!-- 实时流式解析进度与输出终端 -->
-        <div id="parseStreamPanel" class="stream-panel hidden">
-          <div class="stream-header">
-            <div class="stream-status-left">
-              <span id="parseStreamDot" class="stream-dot is-running" aria-hidden="true"></span>
-              <span id="parseStreamStage" class="stream-stage">...</span>
+        <!-- Tab 1: GitHub 仓库 -->
+        <div id="githubSourcePane" class="install-box">
+          <div class="field-block">
+            <label for="ghRepoInput" data-i18n="labelGhInput"></label>
+            <div class="github-fetch-row">
+              <input id="ghRepoInput" type="text" />
+              <button type="button" id="fetchGhBtn" class="btn btn-secondary" data-i18n="btnRuleParse">快速解析（脚本）</button>
+              <button type="button" id="aiAnalyzeBtn" class="btn btn-primary" data-i18n="btnAiParse">AI 深度解析</button>
             </div>
-            <div class="stream-status-right">
-              <span id="parseStreamTimer" class="stream-timer">00:00</span>
-              <button type="button" id="toggleStreamLogBtn" class="btn btn-ghost btn-sm" data-i18n="btnToggleLog">收起日志</button>
+            <span class="field-hint" data-i18n="parseHint"></span>
+          </div>
+
+          <!-- 实时流式解析进度与输出终端 -->
+          <div id="parseStreamPanel" class="stream-panel hidden">
+            <div class="stream-header">
+              <div class="stream-status-left">
+                <span id="parseStreamDot" class="stream-dot is-running" aria-hidden="true"></span>
+                <span id="parseStreamStage" class="stream-stage">...</span>
+              </div>
+              <div class="stream-status-right">
+                <span id="parseStreamTimer" class="stream-timer">00:00</span>
+                <button type="button" id="toggleStreamLogBtn" class="btn btn-ghost btn-sm" data-i18n="btnToggleLog">收起日志</button>
+              </div>
+            </div>
+            <pre id="parseStreamLog" class="stream-log" aria-live="polite"></pre>
+          </div>
+        </div>
+
+        <!-- Tab 2: 本机 / 自建 Skill -->
+        <div id="localSourcePane" class="install-box hidden">
+          <div class="field-block">
+            <label for="localSkillPathInput" data-i18n="labelLocalPath"></label>
+            <div class="github-fetch-row">
+              <input id="localSkillPathInput" type="text" />
+              <button type="button" id="inspectLocalBtn" class="btn btn-primary" data-i18n="btnInspectLocal">读取 SKILL.md</button>
+            </div>
+            <span class="field-hint" data-i18n="localSkillHint"></span>
+          </div>
+
+          <div class="form-grid">
+            <div class="field-block">
+              <label for="localStorageMode" data-i18n="labelLocalStorage"></label>
+              <select id="localStorageMode" name="localStorageMode">
+                <option value="link" data-i18n="storageLink">软链引用原目录（改源码全机实时同步，推荐）</option>
+                <option value="copy" data-i18n="storageCopy">托管复制到本机共享库（~/.ai-toolbox/store/skills）</option>
+              </select>
+            </div>
+            <div class="field-block">
+              <label for="localTriggersInput" data-i18n="labelLocalTriggers"></label>
+              <input id="localTriggersInput" name="localTriggers" />
             </div>
           </div>
-          <pre id="parseStreamLog" class="stream-log" aria-live="polite"></pre>
         </div>
 
         <div id="parsedPreview" class="parsed-preview hidden"></div>
@@ -414,8 +449,10 @@
               <button type="button" id="bindGitBtn" class="btn btn-secondary btn-sm" data-i18n="btnGitBind"></button>
               <button type="button" id="pullGitBtn" class="btn btn-secondary btn-sm" data-i18n="btnGitPull"></button>
               <button type="button" id="pushGitBtn" class="btn btn-secondary btn-sm" data-i18n="btnGitPush"></button>
+              <button type="button" id="syncRouterBtn" class="btn btn-secondary btn-sm" data-i18n="btnSyncRouter"></button>
             </div>
             <span id="gitActionResult" class="field-hint"></span>
+            <span id="routerPathHint" class="field-hint"></span>
           </div>
         </div>
 

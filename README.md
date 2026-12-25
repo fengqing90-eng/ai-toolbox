@@ -33,7 +33,8 @@ AI 工具每天层出不穷，但装完往往只停留在某一次对话记忆�
 ## 核心特性
 
 - **程序与个人数据解耦**：本仓库不含任何个人数据；你的清单默认存放在 `~/.ai-toolbox/data`，可绑定任意私有 Git 仓库（GitHub / GitLab / 内网 Git）跨设备同步。
-- **规则快解析 + 可配置 AI 引擎**：贴一个 GitHub 链接即可通过本机 `gh` 秒级提取元信息与安装配方（零模型消耗）；在「设置」中配置本机 AI CLI（`codex`、`claude`、`pi`、`gemini` 或自定义模板）或 OpenAI 兼容 API 后，可启用 **AI 深度解析** 与 **AI 辅助安装 / 排障**。
+- **单源共享 + 自动路由表（不再重复拷贝）**：共享型能力（Skill / CLI / MCP / 沙箱）本机只装一份到统一共享库（`~/.ai-toolbox/store/skills`），自动软链给全部 AI 客户端共用，并自动维护 `~/.ai-toolbox/ROUTER.md` 动态路由表，让 AI 在任意会话按场景直接定位；仅真正的业务代码依赖（SDK / 模板）按需集成进项目。
+- **同时支持 GitHub 与本机自建 Skill**：不仅支持贴 GitHub 链接（规则快解析 + 可配置 AI 深度解析与辅助安装），也支持直接收录你本机自己写的 Skill（读取 `SKILL.md`，软链原目录或托管共享库）。
 - **实时状态检测**：自动检查本机命令版本与项目安装路径，真实区分「已安装」与「收藏待装」。
 - **三端共用一套底座**：全局 CLI（适配 Cursor / Codex / Claude Code 等 AI 助手）、本地可视化 Web 面板（深浅主题 + 中英文切换），以及支持 iframe 嵌入的 HTTP API。
 - **零外部依赖**：基于 Node.js 20+ 原生能力运行，克隆即用。
@@ -49,6 +50,38 @@ AI 工具每天层出不穷，但装完往往只停留在某一次对话记忆�
 | 一键安装 & AI 辅助工作台 | 本机设置（AI 引擎 + 自定义 Git 数据仓） |
 |---|---|
 | ![Install Workbench](docs/screenshots/install-workbench.png) | ![Settings Modal](docs/screenshots/settings-modal.png) |
+
+---
+
+## 工作原理与使用流程
+
+### 核心原理：单源共享 + 自动路由
+
+1. **按工具本质分两类，绝不瞎拷贝**：
+   - **本机共用型（`shared`）**：Skill、CLI 程序、MCP 服务、沙箱 Agent。全电脑只装**唯一一份**（Skill 统一放在 `~/.ai-toolbox/store/skills/`，或直接软链你本地持续维护的目录），通过软链共享给所有 AI 客户端，升级一处全机生效，不再往每个业务项目里复制副本。
+   - **项目内嵌型（`project`）**：SDK、依赖包、代码模板。只有具体业务项目需要打包部署时，才按配方安装或集成进该项目。
+2. **自动维护动态路由表（`~/.ai-toolbox/ROUTER.md`）**：
+   - 每次收录、安装或更新工具后，自动生成一张极简路由表（记录「触发场景 / 关键词 → 共享或项目模式 → 唯一入口路径或命令 → 边界说明」）。
+   - 执行一次 `toolbox setup-ai` 后，Cursor / Codex / Claude Code / Antigravity 等都会自动参考这份路由表——**平时干活不需要启动 Web 面板**，AI 自己就知道盒子里有什么、去哪找。
+
+### 完整流程（从收录到日常使用）
+
+```text
+① 收录入盒（GitHub 链接 或 本机自建 Skill 目录）
+        │  自动读取元信息 / SKILL.md，定性为「本机共用」或「按项目集成」
+        ▼
+② 落盘与自动建路由
+        │  写入个人数据仓（~/.ai-toolbox/data/tools/*.json）
+        │  自动同步共享软链（~/.agents/skills 等）并刷新 ~/.ai-toolbox/ROUTER.md
+        ▼
+③ 日常在任意 IDE / ADE 会话中直接提需求
+        │  例如：“用 ui-ux-pro-max 设计后台” / “抓一下这个站的接口”
+        ▼
+④ AI 自动查路由表定位唯一源并执行
+        ├─ 共享型已就绪 ──► 直接读取唯一 SKILL.md 或调用本机 CLI 开干
+        ├─ 共享型未安装 ──► 执行 toolbox install <id> 统一装一份再开干
+        └─ 项目内嵌型   ──► 执行 toolbox install <id> --dir <当前项目> 集成进业务代码
+```
 
 ---
 
@@ -102,10 +135,12 @@ toolbox ui
 toolbox list                                  # 查看全部工具与实时状态
 toolbox search <关键词> --json                 # 检索工具（供 AI 助手调用）
 toolbox show <工具ID>                         # 查看详情与安装配方
-toolbox add --from-github owner/repo [--ai]   # 收录新工具（加 --ai 启用深度解析）
+toolbox add --from-github owner/repo [--ai]   # 收录 GitHub 工具（加 --ai 深度解析）
+toolbox add --from-local <skill目录>          # 收录本机自建 Skill 并全局软链共用
 toolbox install <工具ID> [--dir <项目>] [--dry-run | --ai]
 toolbox config show                           # 查看本机配置与同步状态
-toolbox setup-ai [--dry-run]                  # 一键让本机 AI 助手自动发现工具箱
+toolbox setup-ai [--dry-run]                  # 一键让本机 AI 助手自动发现工具箱与路由表
+toolbox sync-router                           # 重建 ~/.ai-toolbox/ROUTER.md 自动路由表
 toolbox pull / toolbox sync                   # 拉取或推送个人 Git 数据仓
 toolbox ui --port 4173                        # 启动 Web 面板与 HTTP API
 ```
