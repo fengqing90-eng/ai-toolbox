@@ -986,10 +986,121 @@ body.embed-mode .main-container {
 
 .dialog-footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
   gap: 10px;
-  padding-top: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.footer-scope-note {
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+
+.btn-sync {
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+  border-color: var(--color-border);
+}
+
+.btn-sync.is-dirty {
+  background: var(--badge-biz-bg);
+  color: var(--badge-biz-fg);
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.btn-sync.is-clean {
+  background: var(--badge-installed-bg);
+  color: var(--badge-installed-fg);
+  border-color: var(--badge-installed-border);
+}
+
+.field-hint {
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+
+.field-hint code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: var(--color-muted);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.parsed-preview {
+  background: var(--color-background);
+  border: 1px solid var(--badge-installed-border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.parsed-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.parsed-preview-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+}
+
+.parsed-preview-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-foreground);
+}
+
+.parsed-recipes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.parsed-recipe-item {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  word-break: break-all;
+}
+
+.advanced-details {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.advanced-details summary {
+  padding: 10px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  user-select: none;
+}
+
+.advanced-details[open] summary {
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-foreground);
+}
+
+.advanced-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 @media (max-width: 900px) {

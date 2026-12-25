@@ -11,6 +11,8 @@ const state = {
   tools: [],
   projects: [],
   bots: [],
+  git: { dirty: false, changedCount: 0, branch: '' },
+  parsedTool: null,
   filter: 'all',
   typeFilter: 'all',
   query: '',
@@ -70,11 +72,27 @@ async function loadData() {
   state.tools = data.tools || [];
   state.projects = data.projects || [];
   state.bots = data.bots || [];
+  state.git = data.git || { dirty: false, changedCount: 0, branch: '' };
+  renderGitSyncBadge();
   renderStats();
   renderCards();
   if (state.activeToolId) {
     const updated = state.tools.find((t) => t.id === state.activeToolId);
     if (updated) renderDetailDrawer(updated);
+  }
+}
+
+function renderGitSyncBadge() {
+  const btn = document.getElementById('gitSyncBtn');
+  const label = document.getElementById('gitSyncLabel');
+  if (!btn || !label) return;
+  btn.classList.remove('is-dirty', 'is-clean');
+  if (state.git?.dirty) {
+    btn.classList.add('is-dirty');
+    label.textContent = `本机 ${state.git.changedCount} 处未同步 · 推到 GitHub`;
+  } else {
+    btn.classList.add('is-clean');
+    label.textContent = '已与 GitHub 同步';
   }
 }
 
@@ -440,19 +458,91 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// 新增工具弹窗
+// 顶栏一键同步到 GitHub（按分支保护切同步分支并提 PR）
+document.getElementById('gitSyncBtn').addEventListener('click', async () => {
+  if (!state.git?.dirty) {
+    window.alert('本机收纳盒与 GitHub 当前分支已是同步状态，无需推送。');
+    return;
+  }
+  const ok = window.confirm(
+    `本机收纳盒有 ${state.git.changedCount} 处未同步变更。\n确认将新增/更新的工具清单提交到同步分支并推送到 GitHub（不会直接推送 main）吗？`
+  );
+  if (!ok) return;
+  const label = document.getElementById('gitSyncLabel');
+  const prev = label.textContent;
+  label.textContent = '正在推送到 GitHub...';
+  try {
+    const res = await fetch('/api/git-sync', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || data.error || '同步失败');
+    await loadData();
+    window.alert(
+      data.prUrl
+        ? `${data.message}\nPR 链接：${data.prUrl}`
+        : data.message
+    );
+  } catch (err) {
+    label.textContent = prev;
+    window.alert(`同步失败：${err.message}`);
+  }
+});
+
+// 新增工具弹窗（贴链接一键解析 -> 预览确认；高级字段折叠）
 const addModal = document.getElementById('addModal');
 const addForm = document.getElementById('addForm');
 const addFormError = document.getElementById('addFormError');
+const parsedPreview = document.getElementById('parsedPreview');
+const advancedDetails = document.getElementById('advancedDetails');
+
+function renderParsedPreview(data) {
+  if (!data) {
+    parsedPreview.classList.add('hidden');
+    parsedPreview.innerHTML = '';
+    return;
+  }
+  const typeLabel = TYPE_LABELS[data.type] || data.type;
+  const recipesHtml = (data.targets || [])
+    .map(
+      (t) =>
+        `<div class="parsed-recipe-item"><strong>[${escapeHtml(t.scope)}] ${escapeHtml(t.label)}</strong><br/>${escapeHtml(t.installCmd)}</div>`
+    )
+    .join('');
+
+  parsedPreview.innerHTML = `
+    <div class="parsed-preview-head">
+      <div>
+        <h3 class="parsed-preview-title">${escapeHtml(data.name)} <span style="color:var(--color-muted-foreground);font-weight:400;">(${escapeHtml(data.id)})</span></h3>
+        <div class="badge-row" style="margin-top:6px;">
+          <span class="badge badge-type">${escapeHtml(typeLabel)}</span>
+          <span class="badge badge-bookmarked">${escapeHtml(data.category)}</span>
+          ${data.canEmbedInProject ? '<span class="badge badge-embed">可进项目</span>' : ''}
+          ${(data.applicableTo || []).includes('business') ? '<span class="badge badge-biz">业务系统可用</span>' : ''}
+          ${data.license ? `<span class="badge badge-bookmarked">${escapeHtml(data.license)}</span>` : ''}
+          ${data.alreadyRegistered ? '<span class="badge badge-installed">盒中已有（保存将更新）</span>' : ''}
+        </div>
+      </div>
+      ${data.stars ? `<span class="badge badge-bookmarked">★ ${Number(data.stars).toLocaleString()}</span>` : ''}
+    </div>
+    <p class="parsed-preview-summary">${escapeHtml(data.summary)}</p>
+    <div style="font-size:12px;color:var(--color-muted-foreground);">${escapeHtml(data.projectIntegrationNote || '')}</div>
+    <div class="parsed-recipes">${recipesHtml}</div>
+  `;
+  parsedPreview.classList.remove('hidden');
+}
 
 function closeAddModal() {
   addModal.classList.add('hidden');
   addFormError.classList.add('hidden');
+  state.parsedTool = null;
+  renderParsedPreview(null);
 }
 
 document.getElementById('openAddBtn').addEventListener('click', () => {
   addForm.reset();
   addFormError.classList.add('hidden');
+  state.parsedTool = null;
+  renderParsedPreview(null);
+  advancedDetails.open = false;
   addModal.classList.remove('hidden');
   document.getElementById('ghRepoInput').focus();
 });
@@ -462,38 +552,84 @@ addModal.addEventListener('click', (e) => {
   if (e.target.id === 'addModal') closeAddModal();
 });
 
-document.getElementById('fetchGhBtn').addEventListener('click', async () => {
+async function handleParseGithub() {
   const repo = document.getElementById('ghRepoInput').value.trim();
-  if (!repo) return;
+  if (!repo) {
+    addFormError.textContent = '请先粘贴一个 GitHub 仓库地址或 owner/repo';
+    addFormError.classList.remove('hidden');
+    return;
+  }
   const btn = document.getElementById('fetchGhBtn');
-  btn.textContent = '拉取中...';
+  btn.textContent = '解析中...';
   btn.disabled = true;
   addFormError.classList.add('hidden');
   try {
     const res = await fetch(`/api/github-meta?repo=${encodeURIComponent(repo)}`);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '拉取失败');
+    if (!res.ok) throw new Error(data.error || '解析失败');
+    state.parsedTool = data;
+
+    // 反向填充折叠区里的高级字段，方便用户按需微调
     addForm.elements.id.value = data.id || '';
     addForm.elements.name.value = data.name || '';
+    addForm.elements.type.value = data.type || 'cli-tool';
+    addForm.elements.category.value = data.category || 'AI 工具';
     addForm.elements.summary.value = data.summary || '';
     addForm.elements.repo.value = data.repo || '';
     addForm.elements.tags.value = (data.tags || []).join(', ');
+    addForm.elements.envAde.checked = (data.applicableTo || []).includes('ade');
+    addForm.elements.envBiz.checked = (data.applicableTo || []).includes('business');
+    addForm.elements.canEmbedInProject.checked = Boolean(data.canEmbedInProject);
+    const firstTarget = (data.targets || [])[0];
+    if (firstTarget) {
+      addForm.elements.targetScope.value = firstTarget.scope || 'global';
+      addForm.elements.detectCmd.value = firstTarget.detectCmd || '';
+      addForm.elements.installCmd.value = firstTarget.installCmd || '';
+    }
+
+    renderParsedPreview(data);
   } catch (err) {
     addFormError.textContent = err.message;
     addFormError.classList.remove('hidden');
   } finally {
-    btn.textContent = '拉取信息';
+    btn.textContent = '一键解析';
     btn.disabled = false;
+  }
+}
+
+document.getElementById('fetchGhBtn').addEventListener('click', handleParseGithub);
+document.getElementById('ghRepoInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    handleParseGithub();
   }
 });
 
 addForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   addFormError.classList.add('hidden');
+
+  // 若用户还没点“一键解析”但填了 GitHub 地址，自动先解析
+  if (!addForm.elements.id.value.trim() && document.getElementById('ghRepoInput').value.trim()) {
+    await handleParseGithub();
+    if (!addForm.elements.id.value.trim()) return;
+  }
+
   const fd = new FormData(addForm);
   const applicableTo = [];
   if (fd.get('envAde')) applicableTo.push('ade');
   if (fd.get('envBiz')) applicableTo.push('business');
+
+  // 如果用户未修改主安装命令且保留了多条自动解析的配方，保留全部自动解析配方
+  const parsed = state.parsedTool;
+  let targets;
+  if (parsed?.targets?.length) {
+    const editedInstall = String(fd.get('installCmd') || '').trim();
+    const firstOrig = parsed.targets[0]?.installCmd || '';
+    if (!editedInstall || editedInstall === firstOrig) {
+      targets = parsed.targets;
+    }
+  }
 
   const payload = {
     id: fd.get('id'),
@@ -502,14 +638,18 @@ addForm.addEventListener('submit', async (e) => {
     category: fd.get('category'),
     summary: fd.get('summary'),
     repo: fd.get('repo'),
+    homepage: parsed?.homepage || '',
+    license: parsed?.license || '',
     tags: fd.get('tags'),
     applicableTo: applicableTo.length ? applicableTo : ['ade'],
     canEmbedInProject: Boolean(fd.get('canEmbedInProject')),
+    projectIntegrationNote: parsed?.projectIntegrationNote || fd.get('notes') || '',
+    targets,
     targetScope: fd.get('targetScope'),
     detectCmd: fd.get('detectCmd'),
     installCmd: fd.get('installCmd'),
+    usage: parsed?.usage || [],
     notes: fd.get('notes'),
-    projectIntegrationNote: fd.get('notes'),
   };
 
   try {

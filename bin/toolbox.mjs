@@ -186,11 +186,18 @@ async function main() {
     let base = {
       id: flags.id || '',
       name: flags.name || '',
+      type: flags.type || 'cli-tool',
+      category: flags.category || 'AI 工具',
       summary: flags.summary || '',
       repo: flags.repo || '',
       homepage: flags.homepage || '',
       license: flags.license || '',
       tags: flags.tags ? String(flags.tags).split(',').map((s) => s.trim()).filter(Boolean) : [],
+      applicableTo: flags.env ? String(flags.env).split(',') : ['ade'],
+      canEmbedInProject: Boolean(flags['can-embed']),
+      projectIntegrationNote: flags['project-note'] || '',
+      targets: [],
+      usage: [],
     };
     if (flags['from-github']) {
       const ghMeta = fetchGithubRepoMeta(flags['from-github']);
@@ -198,39 +205,32 @@ async function main() {
         ...ghMeta,
         id: flags.id || ghMeta.id,
         name: flags.name || ghMeta.name,
+        type: flags.type || ghMeta.type,
+        category: flags.category || ghMeta.category,
         summary: flags.summary || ghMeta.summary,
         tags: base.tags.length ? base.tags : ghMeta.tags,
+        applicableTo: flags.env ? String(flags.env).split(',') : ghMeta.applicableTo,
+        canEmbedInProject: flags['can-embed'] ? true : ghMeta.canEmbedInProject,
+        projectIntegrationNote: flags['project-note'] || ghMeta.projectIntegrationNote,
       };
     }
     if (!base.id || !base.name) {
       console.error('缺少 --id / --name 或 --from-github <owner/repo>');
       process.exit(1);
     }
-    const tool = {
-      id: base.id,
-      name: base.name,
-      type: flags.type || 'cli-tool',
-      category: flags.category || 'AI 工具',
-      tags: base.tags,
-      summary: base.summary || '待补充简介',
-      repo: base.repo,
-      homepage: base.homepage,
-      license: base.license,
-      addedAt: new Date().toISOString().slice(0, 10),
-      applicableTo: flags.env ? String(flags.env).split(',') : ['ade'],
-      canEmbedInProject: Boolean(flags['can-embed']),
-      projectIntegrationNote: flags['project-note'] || '按需评估是否集成到项目或本机开发环境。',
-      targets: flags['install-cmd']
-        ? [
-            {
-              id: 'default',
-              label: '默认安装方式',
-              scope: flags.scope || 'global',
-              env: 'ade',
-              detectCmd: flags['detect-cmd'] || '',
-              installCmd: flags['install-cmd'],
-            },
-          ]
+    const targets = flags['install-cmd']
+      ? [
+          {
+            id: 'default',
+            label: '默认安装方式',
+            scope: flags.scope || 'global',
+            env: 'ade',
+            detectCmd: flags['detect-cmd'] || '',
+            installCmd: flags['install-cmd'],
+          },
+        ]
+      : base.targets?.length
+        ? base.targets
         : [
             {
               id: 'repo-clone',
@@ -240,13 +240,28 @@ async function main() {
               installCmd: `git clone ${base.repo}`,
               notes: '可在卡片中补充更精确的一键安装命令。',
             },
-          ],
-      usage: [],
+          ];
+    const tool = {
+      id: base.id,
+      name: base.name,
+      type: base.type,
+      category: base.category,
+      tags: base.tags,
+      summary: base.summary || '待补充简介',
+      repo: base.repo,
+      homepage: base.homepage,
+      license: base.license,
+      addedAt: new Date().toISOString().slice(0, 10),
+      applicableTo: base.applicableTo,
+      canEmbedInProject: base.canEmbedInProject,
+      projectIntegrationNote: base.projectIntegrationNote || '按需评估是否集成到项目或本机开发环境。',
+      targets,
+      usage: base.usage || [],
       notes: flags.notes || '',
     };
     const filePath = saveTool(tool);
     syncReadmeDocs();
-    console.log(`已登记工具 ${tool.id} -> ${filePath}`);
+    console.log(`已自动解析并登记工具 ${tool.id} (${tool.type} · ${tool.category}) -> ${filePath}`);
     return;
   }
 

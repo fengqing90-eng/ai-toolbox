@@ -8,10 +8,12 @@ import {
   discoverOrcaBots,
   discoverWorkspaceProjects,
   fetchGithubRepoMeta,
+  getGitSyncStatus,
   getToolById,
   loadLocalState,
   loadTools,
   saveTool,
+  syncRegistryToGithub,
 } from './registry.mjs';
 import { runInstall } from './installer.mjs';
 import { syncReadmeDocs } from './docs.mjs';
@@ -89,7 +91,7 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
     const pathname = url.pathname;
 
     try {
-      // 1. 获取全部工具 + 实时本机检测状态
+      // 1. 获取全部工具 + 实时本机检测状态 + Git 同步状态
       if (req.method === 'GET' && pathname === '/api/tools') {
         const localState = loadLocalState();
         const tools = loadTools().map((tool) => ({
@@ -100,8 +102,21 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
           tools,
           projects: discoverWorkspaceProjects(),
           bots: discoverOrcaBots(),
+          git: getGitSyncStatus(),
           generatedAt: new Date().toISOString(),
         });
+        return;
+      }
+
+      // 1b. 获取/触发本机收纳盒同步到 GitHub（遵循分支保护，不直接推 main）
+      if (req.method === 'GET' && pathname === '/api/git-status') {
+        sendJson(res, 200, getGitSyncStatus());
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/git-sync') {
+        const result = syncRegistryToGithub();
+        sendJson(res, result.ok ? 200 : 400, result);
         return;
       }
 
