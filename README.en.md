@@ -53,6 +53,38 @@ New AI tools ship every day, yet most installs stay trapped inside a single chat
 
 ---
 
+## How It Works & Workflow
+
+### Core Principle: Single-Source Shared Store + Auto-Router
+
+1. **Two Delivery Modes by Nature (No Redundant Copies)**:
+   - **Shared Once (`shared`)**: Skills, CLIs, MCP servers, and sandbox Agents. Installed **once** on your machine (Skills live in `~/.ai-toolbox/store/skills/` or stay symlinked to your own local source folder) and shared across all AI clients via symlinks. Update once, synced everywhere — never duplicated across business repos.
+   - **Per-Project (`project`)**: SDKs, libraries, and code templates. Installed or embedded into a specific business repository only when that project needs to bundle/deploy it.
+2. **Auto-Maintained Dynamic Router (`~/.ai-toolbox/ROUTER.md`)**:
+   - Every time you add, install, or update a tool (GitHub or local custom Skill), the toolbox regenerates a compact routing table (`Triggers / Keywords → Shared or Project Mode → Unique Path or Command → Boundaries`).
+   - After running `toolbox setup-ai` once, Cursor / Codex / Claude Code / Antigravity automatically consult this router — **no need to keep the Web UI running** for AI sessions to discover and use your tools.
+
+### End-to-End Workflow
+
+```text
+① Register (GitHub URL or Local Custom Skill folder)
+        │  Auto-parses repo metadata / SKILL.md, classifies as `shared` or `project`
+        ▼
+② Persist & Auto-Route
+        │  Saves card to personal data repo (~/.ai-toolbox/data/tools/*.json)
+        │  Syncs global shared symlinks (~/.agents/skills, etc.) & rebuilds ~/.ai-toolbox/ROUTER.md
+        ▼
+③ Just Ask in Any IDE / ADE Session
+        │  e.g. "Design this dashboard with ui-ux-pro-max" / "Reverse-engineer this site's API"
+        ▼
+④ AI Routes to the Single Source of Truth Automatically
+        ├─ Shared & Ready       ──► Reads the unique SKILL.md or runs the local CLI directly
+        ├─ Shared & Not Installed ──► Runs `toolbox install <id>` once into shared store, then uses it
+        └─ Project-Embedded     ──► Runs `toolbox install <id> --dir <project>` into the current repo
+```
+
+---
+
 ## Architecture Overview
 
 ```text
