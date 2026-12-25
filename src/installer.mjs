@@ -42,7 +42,10 @@ export function resolveInstallPlan({ toolId, targetId, projectDir, botName }) {
     if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
       throw new Error(`Project directory does not exist: ${resolvedDir}`);
     }
-    command = command.replaceAll('{{TARGET_DIR}}', shellQuote(resolvedDir));
+    command = command
+      .replaceAll('"{{TARGET_DIR}}"', '{{TARGET_DIR}}')
+      .replaceAll("'{{TARGET_DIR}}'", '{{TARGET_DIR}}')
+      .replaceAll('{{TARGET_DIR}}', shellQuote(resolvedDir));
     locationPath = resolvedDir;
     locationLabel = `Project:${path.basename(resolvedDir)}`;
   } else if (target.scope === 'bot') {

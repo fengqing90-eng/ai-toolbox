@@ -42,13 +42,13 @@ New AI tools ship every day, yet most installs stay trapped inside a single chat
 
 ## Screenshots
 
-| OLED Dark Mode (Chinese) | One-Click Install & AI Assist Workbench |
+| OLED Dark Mode (Chinese) | Streaming AI Deep Parse (`mini-SWE-agent`) |
 |---|---|
-| ![OLED Dark Chinese Mode](docs/screenshots/dashboard-dark-zh.png) | ![Install Workbench](docs/screenshots/install-workbench.png) |
+| ![OLED Dark Chinese Mode](docs/screenshots/dashboard-dark-zh.png) | ![AI Stream Parse](docs/screenshots/add-tool-ai-parse.png) |
 
-**Local Settings (AI Engine & Custom Personal Git Data Repo):**
-
-<img src="docs/screenshots/settings-modal.png" alt="Local Settings Modal: AI Engine and Personal Git Sync" width="88%" />
+| One-Click Install & AI Assist Workbench | Local Settings (AI Engine & Custom Git Repo) |
+|---|---|
+| ![Install Workbench](docs/screenshots/install-workbench.png) | ![Settings Modal](docs/screenshots/settings-modal.png) |
 
 ---
 

@@ -650,10 +650,55 @@ document.addEventListener('keydown', (e) => {
 
 // ================= 收录新工具弹窗 =================
 const addModal = document.getElementById('addModal');
+const addDialogBox = document.getElementById('addDialogBox');
 const addForm = document.getElementById('addForm');
 const addFormError = document.getElementById('addFormError');
 const parsedPreview = document.getElementById('parsedPreview');
 const advancedDetails = document.getElementById('advancedDetails');
+const parseStreamPanel = document.getElementById('parseStreamPanel');
+const parseStreamDot = document.getElementById('parseStreamDot');
+const parseStreamStage = document.getElementById('parseStreamStage');
+const parseStreamTimer = document.getElementById('parseStreamTimer');
+const parseStreamLog = document.getElementById('parseStreamLog');
+const toggleStreamLogBtn = document.getElementById('toggleStreamLogBtn');
+let streamTimerId = null;
+
+function stopStreamTimer() {
+  if (streamTimerId) {
+    clearInterval(streamTimerId);
+    streamTimerId = null;
+  }
+}
+
+function startStreamTimer() {
+  stopStreamTimer();
+  const startedAt = Date.now();
+  parseStreamTimer.textContent = '00:00';
+  streamTimerId = setInterval(() => {
+    const sec = Math.floor((Date.now() - startedAt) / 1000);
+    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    parseStreamTimer.textContent = `${mm}:${ss}`;
+  }, 500);
+}
+
+function resetStreamPanel() {
+  stopStreamTimer();
+  parseStreamPanel.classList.add('hidden');
+  parseStreamLog.textContent = '';
+  parseStreamLog.classList.remove('hidden');
+  parseStreamDot.classList.remove('is-running', 'is-error');
+  toggleStreamLogBtn.textContent = t('btnToggleLog');
+}
+
+toggleStreamLogBtn.addEventListener('click', () => {
+  const hidden = parseStreamLog.classList.toggle('hidden');
+  toggleStreamLogBtn.textContent = hidden ? t('btnShowLog') : t('btnToggleLog');
+});
+
+document.getElementById('toggleAddMaxBtn').addEventListener('click', () => {
+  addDialogBox.classList.toggle('is-maximized');
+});
 
 function renderParsedPreview(data) {
   if (!data) {
@@ -697,6 +742,8 @@ function renderParsedPreview(data) {
 function closeAddModal() {
   addModal.classList.add('hidden');
   addFormError.classList.add('hidden');
+  addDialogBox.classList.remove('is-maximized');
+  resetStreamPanel();
   state.parsedTool = null;
   renderParsedPreview(null);
 }
@@ -704,6 +751,8 @@ function closeAddModal() {
 document.getElementById('openAddBtn').addEventListener('click', () => {
   addForm.reset();
   addFormError.classList.add('hidden');
+  addDialogBox.classList.remove('is-maximized');
+  resetStreamPanel();
   state.parsedTool = null;
   renderParsedPreview(null);
   advancedDetails.open = false;
@@ -744,28 +793,100 @@ async function handleParseGithub(useAi = false) {
     addFormError.classList.remove('hidden');
     return;
   }
-  const btn = document.getElementById(useAi ? 'aiAnalyzeBtn' : 'fetchGhBtn');
-  const prevText = btn.textContent;
-  btn.textContent = t('parsing');
-  btn.disabled = true;
+  const ruleBtn = document.getElementById('fetchGhBtn');
+  const aiBtn = document.getElementById('aiAnalyzeBtn');
+  const activeBtn = useAi ? aiBtn : ruleBtn;
+  const prevText = activeBtn.textContent;
+  ruleBtn.disabled = true;
+  aiBtn.disabled = true;
+  activeBtn.textContent = t('parsing');
   addFormError.classList.add('hidden');
+
+  // 展开实时流式解析面板并启动计时
+  parseStreamPanel.classList.remove('hidden');
+  parseStreamLog.classList.remove('hidden');
+  parseStreamLog.textContent = '';
+  parseStreamDot.classList.remove('is-error');
+  parseStreamDot.classList.add('is-running');
+  toggleStreamLogBtn.textContent = t('btnToggleLog');
+  parseStreamStage.textContent = t('parsing');
+  startStreamTimer();
+
+  const appendStreamLine = (text) => {
+    parseStreamLog.textContent += text;
+    parseStreamLog.scrollTop = parseStreamLog.scrollHeight;
+  };
+
   try {
-    const res = useAi
-      ? await fetch('/api/ai/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ repo, lang: state.lang }),
-        })
-      : await fetch(`/api/github-meta?repo=${encodeURIComponent(repo)}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Parse failed');
-    populateAddFormFromParsed(data);
+    const res = await fetch('/api/ai/analyze-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo, useAi, lang: state.lang }),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf8');
+    let buffer = '';
+    let finalResult = null;
+    let streamError = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        const lines = block.split('\n');
+        let evt = 'message';
+        let dataStr = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) evt = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+        }
+        if (!dataStr) continue;
+        const payload = JSON.parse(dataStr);
+        if (evt === 'stage') {
+          parseStreamStage.textContent = payload.message || '';
+          appendStreamLine(`[STAGE] ${payload.message}\n`);
+        } else if (evt === 'chunk') {
+          appendStreamLine(payload.text || '');
+        } else if (evt === 'result') {
+          finalResult = payload;
+        } else if (evt === 'error') {
+          streamError = payload.error || 'Parse failed';
+        }
+      }
+    }
+
+    if (streamError) {
+      throw new Error(streamError);
+    }
+    if (!finalResult) {
+      throw new Error('No analysis result received.');
+    }
+
+    parseStreamDot.classList.remove('is-running', 'is-error');
+    parseStreamStage.textContent = `${t('streamDone')} (${parseStreamTimer.textContent})`;
+    // 解析完成后默认折叠原始日志保留顶部状态条，用户可随时点击“展开日志”回看
+    parseStreamLog.classList.add('hidden');
+    toggleStreamLogBtn.textContent = t('btnShowLog');
+    populateAddFormFromParsed(finalResult);
   } catch (err) {
+    parseStreamDot.classList.remove('is-running');
+    parseStreamDot.classList.add('is-error');
+    parseStreamStage.textContent = t('streamFailed');
+    appendStreamLine(`\n[ERROR] ${err.message}\n`);
     addFormError.textContent = err.message;
     addFormError.classList.remove('hidden');
   } finally {
-    btn.textContent = prevText;
-    btn.disabled = false;
+    stopStreamTimer();
+    ruleBtn.disabled = false;
+    aiBtn.disabled = false;
+    activeBtn.textContent = prevText;
   }
 }
 

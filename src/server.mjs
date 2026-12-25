@@ -223,6 +223,71 @@ export function startServer({ port = 4173, openBrowser = true } = {}) {
         return;
       }
 
+      // 7b. 流式解析接口（SSE：实时推送阶段进度 + AI 实时输出流 + 最终结构化卡片）
+      if (req.method === 'POST' && pathname === '/api/ai/analyze-stream') {
+        const body = await readJsonBody(req);
+        const repo = body.repo || '';
+        const useAi = Boolean(body.useAi);
+        const lang = body.lang || loadConfig().language || 'zh-CN';
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'Access-Control-Allow-Origin': '*',
+        });
+
+        const emit = (event, data) => {
+          if (res.writableEnded) return;
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+
+        try {
+          emit('stage', {
+            message: lang === 'en'
+              ? `Reading GitHub repository metadata & README via gh (${repo})...`
+              : `正在通过本机 gh 读取仓库元信息、目录与 README（${repo}）...`,
+          });
+
+          // 让事件循环先把首条 SSE 刷到浏览器，再执行同步拉取
+          await new Promise((r) => setTimeout(r, 20));
+          const baseMeta = fetchGithubRepoMeta(repo);
+          const starsStr = baseMeta.stars ? `★ ${Number(baseMeta.stars).toLocaleString()}` : '';
+          const verStr = baseMeta.latestVersion ? ` · ${baseMeta.latestVersion}` : '';
+          emit('stage', {
+            message: lang === 'en'
+              ? `Fetched ${baseMeta.nameWithOwner} (${starsStr}${verStr}, ${baseMeta.targets.length} recipe(s))`
+              : `已读取 ${baseMeta.nameWithOwner}（${starsStr}${verStr}，提取到 ${baseMeta.targets.length} 个基础配方）`,
+          });
+
+          if (!useAi) {
+            const cleanMeta = { ...baseMeta };
+            delete cleanMeta._readmeSnippet;
+            emit('result', cleanMeta);
+            res.end();
+            return;
+          }
+
+          const enhanced = await aiAnalyzeGithubTool({
+            baseMeta,
+            readmeSnippet: baseMeta._readmeSnippet || '',
+            lang,
+            onStage: (msg) => emit('stage', { message: msg }),
+            onChunk: (text) => emit('chunk', { text }),
+          });
+          delete enhanced._readmeSnippet;
+          emit('stage', {
+            message: lang === 'en' ? 'AI deep analysis complete.' : 'AI 深度解析完成，已生成中英双语卡片。',
+          });
+          emit('result', enhanced);
+          res.end();
+        } catch (err) {
+          emit('error', { error: err.message || 'Analysis failed' });
+          res.end();
+        }
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/ai/install') {
         const body = await readJsonBody(req);
         const plan = resolveInstallPlan({
