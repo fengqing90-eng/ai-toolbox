@@ -26,6 +26,7 @@
     "repo": { "type": "string" },
     "homepage": { "type": "string" },
     "license": { "type": "string" },
+    "latestVersion": { "type": "string" },
     "addedAt": { "type": "string" },
     "applicableTo": {
       "type": "array",

@@ -148,14 +148,33 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
     } else if (target.scope === 'project' || target.scope === 'bot') {
       const matchedRecords = toolRecords.filter((r) => r.targetId === target.id);
       const validLocations = [];
+      let detectedVersion = '';
       for (const rec of matchedRecords) {
         if (!target.detectPath) {
           validLocations.push(rec.locationLabel || rec.locationPath);
+          if (!detectedVersion && rec.installedVersion) detectedVersion = rec.installedVersion;
           continue;
         }
         const checkFullPath = path.join(rec.locationPath, target.detectPath);
         if (fs.existsSync(checkFullPath)) {
           validLocations.push(rec.locationLabel || rec.locationPath);
+          if (!detectedVersion) {
+            // 优先从已安装的 package.json 或 SKILL.md 尝试读版本，否则回退安装时记录的版本
+            try {
+              const fileContent = fs.readFileSync(checkFullPath, 'utf8');
+              if (checkFullPath.endsWith('package.json')) {
+                detectedVersion = JSON.parse(fileContent).version || '';
+              } else {
+                const vm = fileContent.match(/^version:\s*["']?([^\s"']+)["']?/m);
+                if (vm) detectedVersion = vm[1];
+              }
+            } catch {
+              // ignore
+            }
+            if (!detectedVersion && rec.installedVersion) {
+              detectedVersion = rec.installedVersion;
+            }
+          }
         }
       }
       if (target.scope === 'bot' && target.detectPath) {
@@ -171,14 +190,17 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
         }
       }
       const installed = validLocations.length > 0;
-      if (installed) installedAnywhere = true;
+      if (installed) {
+        installedAnywhere = true;
+        if (!primaryVersion && detectedVersion) primaryVersion = detectedVersion;
+      }
       targetStatuses.push({
         targetId: target.id,
         label: target.label,
         scope: target.scope,
         env: target.env,
         installed,
-        version: '',
+        version: detectedVersion,
         locations: validLocations,
       });
     }
@@ -464,6 +486,26 @@ export function fetchGithubRepoMeta(repoSlug) {
     readme = '';
   }
 
+  // 自动获取仓库最新 Release 或 Tag 版本号
+  let latestVersion = '';
+  try {
+    latestVersion = execFileSync('gh', ['api', `repos/${ownerRepo}/releases/latest`, '--jq', '.tag_name'], {
+      env,
+      encoding: 'utf8',
+      timeout: 6000,
+    }).trim();
+  } catch {
+    try {
+      latestVersion = execFileSync('gh', ['api', `repos/${ownerRepo}/tags`, '--jq', '.[0].name // ""'], {
+        env,
+        encoding: 'utf8',
+        timeout: 6000,
+      }).trim();
+    } catch {
+      latestVersion = '';
+    }
+  }
+
   const slugId = (data.name || parts[1])
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
@@ -565,6 +607,7 @@ export function fetchGithubRepoMeta(repoSlug) {
     stars: data.stargazerCount || 0,
     language: data.primaryLanguage?.name || '',
     license: data.licenseInfo?.spdxId || data.licenseInfo?.name || '',
+    latestVersion,
     tags,
     applicableTo,
     canEmbedInProject,

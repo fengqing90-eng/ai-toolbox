@@ -94,6 +94,13 @@ function applyTheme(theme) {
   }
 }
 
+function normalizeVersionTag(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const m = s.match(/v?(\d+\.\d+\.\d+[a-zA-Z0-9.-]*)/);
+  return m ? `v${m[1]}` : s;
+}
+
 function escapeHtml(str) {
   return String(str || '')
     .replaceAll('&', '&amp;')
@@ -247,9 +254,9 @@ function renderCards() {
     .map((tool) => {
       const isInstalled = Boolean(tool.status?.installed);
       const locations = summarizeInstalledLocations(tool);
-      const shortVersion = tool.status?.version
-        ? tool.status.version.replace(/^.*?([0-9]+\.[0-9]+\.[0-9]+.*)$/, 'v$1')
-        : '';
+      const shortVersion = normalizeVersionTag(tool.status?.version);
+      const latestVer = normalizeVersionTag(tool.latestVersion);
+      const hasUpdate = isInstalled && shortVersion && latestVer && shortVersion !== latestVer;
       const statusText = isInstalled
         ? shortVersion
           ? `${t('statusInstalled')} ${shortVersion}`
@@ -266,6 +273,9 @@ function renderCards() {
       const embedBadge = tool.canEmbedInProject
         ? `<span class="badge badge-embed">${escapeHtml(t('badgeEmbed'))}</span>`
         : '';
+      const updateBadge = hasUpdate
+        ? `<span class="badge badge-biz">${escapeHtml(t('updateAvailable', { v: latestVer }))}</span>`
+        : '';
       const locationBanner =
         isInstalled && locations.length
           ? `<div class="install-locations">${escapeHtml(t('readyAt'))}${escapeHtml(locations.join(' · '))}</div>`
@@ -273,6 +283,11 @@ function renderCards() {
 
       const categoryText = pickToolText(tool, 'category');
       const summaryText = pickToolText(tool, 'summary');
+      const metaParts = [
+        latestVer,
+        tool.license || t('openSource'),
+        t('recipesCount', { n: (tool.targets || []).length }),
+      ].filter(Boolean);
 
       return `
         <article class="tool-card">
@@ -295,6 +310,7 @@ function renderCards() {
             <span class="badge badge-type">${escapeHtml(typeLabel)}</span>
             ${embedBadge}
             ${bizBadge}
+            ${updateBadge}
           </div>
 
           <p class="card-summary">${escapeHtml(summaryText)}</p>
@@ -302,7 +318,7 @@ function renderCards() {
           <div class="tag-list">${tags}</div>
 
           <div class="card-footer">
-            <span class="card-meta">${escapeHtml(tool.license || t('openSource'))} · ${escapeHtml(t('recipesCount', { n: (tool.targets || []).length }))}</span>
+            <span class="card-meta">${escapeHtml(metaParts.join(' · '))}</span>
             <div class="card-actions">
               <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}">${escapeHtml(t('btnDetail'))}</button>
               <button type="button" class="btn btn-primary btn-sm" data-open="${escapeHtml(tool.id)}">${escapeHtml(t('btnInstall'))}</button>
@@ -394,12 +410,16 @@ function renderDetailDrawer(tool) {
   const bizSummaryText = pickBizSummary(tool);
   const notesText = pickToolText(tool, 'notes');
 
+  const installedVer = normalizeVersionTag(tool.status?.version);
+  const latestVer = normalizeVersionTag(tool.latestVersion);
   document.getElementById('detailBody').innerHTML = `
     <div class="detail-section">
       <h3>${escapeHtml(t('secOverview'))}</h3>
       <p>${escapeHtml(summaryText)}</p>
       <p style="margin-top:10px;font-size:12.5px;color:var(--color-muted-foreground);">
         ${escapeHtml(t('labelRepo'))}<a class="detail-link" href="${escapeHtml(tool.repo)}" target="_blank" rel="noreferrer">${escapeHtml(tool.repo)}</a>
+        ${latestVer ? ` · ${escapeHtml(t('labelLatestVer'))}<code>${escapeHtml(latestVer)}</code>` : ''}
+        ${installedVer ? ` · ${escapeHtml(t('labelInstalledVer'))}<code>${escapeHtml(installedVer)}</code>` : ''}
         ${tool.license ? ` · ${escapeHtml(t('labelLicense'))}${escapeHtml(tool.license)}` : ''}
       </p>
     </div>
@@ -791,6 +811,7 @@ addForm.addEventListener('submit', async (e) => {
     repo: fd.get('repo'),
     homepage: parsed?.homepage || '',
     license: parsed?.license || '',
+    latestVersion: parsed?.latestVersion || '',
     tags: fd.get('tags'),
     applicableTo: applicableTo.length ? applicableTo : ['ade'],
     canEmbedInProject: Boolean(fd.get('canEmbedInProject')),

@@ -143,6 +143,7 @@ export function runInstall({ toolId, targetId, projectDir, botName, dryRun = fal
           scope: plan.target.scope,
           locationPath: plan.locationPath,
           locationLabel: plan.locationLabel,
+          installedVersion: plan.tool.latestVersion || '',
           installedAt: new Date().toISOString(),
         });
         saveLocalState({ installs: filtered });
