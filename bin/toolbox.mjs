@@ -96,7 +96,7 @@ function printHelp() {
   toolbox install <id> [--target <recipeId>] [--dir <projectPath>] [--bot <botName>] [--dry-run] [--ai] [--yes]
   toolbox add --from-github <owner/repo> [--ai] [--type <type>] [--category <cat>] [--summary <text>] [--overwrite]
   toolbox add --from-local <skillDir> [--mode link|copy] [--triggers "场景1,场景2"] [--overwrite]
-  toolbox config [show | set --git-remote <url> --ai-mode <none|cli|api> --ai-cli <codex|claude|pi> --lang <zh-CN|en> --data-dir <path> --allowed-origins <csv>]
+  toolbox config [show | set --git-remote <url> --ai-mode <none|cli|api> --ai-cli <codex|cursor|antigravity|claude|pi|gemini> --lang <zh-CN|en> --data-dir <path> --allowed-origins <csv>]
   toolbox setup-ai [--dry-run] [--json]
   toolbox sync-router
   toolbox sync

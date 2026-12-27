@@ -57,7 +57,7 @@ export function getDefaultConfig() {
     },
     ai: {
       mode: 'none', // 'none' | 'cli' | 'api'
-      cliRuntime: 'codex', // 'codex' | 'claude' | 'pi' | 'gemini' | 'custom'
+      cliRuntime: 'codex', // 'codex' | 'cursor' | 'antigravity' | 'claude' | 'pi' | 'gemini' | 'custom'
       customCliTemplate: '',
       apiBaseUrl: '',
       apiModel: '',

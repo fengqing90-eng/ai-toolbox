@@ -127,7 +127,7 @@ toolbox ui
 
 打开面板右上角 **「设置」** 即可按需完成两项配置：
 1. **个人 Git 数据仓**：填写自己的私有 Git 地址并绑定，随时 Pull / Push 同步清单；
-2. **AI 引擎**：选择本机已登录的 AI CLI 或填写 OpenAI 兼容 API，并测试连通性。
+2. **AI 引擎**：选择本机已登录的 AI CLI（Codex / Cursor / Antigravity / Claude / Pi / Gemini，含应用内置命令）或填写 OpenAI 兼容 API，并测试连通性。
 
 ---
 

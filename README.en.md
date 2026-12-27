@@ -127,7 +127,7 @@ toolbox ui
 
 Open **Settings** in the top-right corner to optionally configure:
 1. **Personal Git Data Repo**: Enter your private Git remote URL and bind it for cross-device Pull / Push sync;
-2. **AI Engine**: Pick a locally signed-in AI CLI or configure an OpenAI-compatible API, then test connectivity.
+2. **AI Engine**: Pick a locally signed-in AI CLI (Codex / Cursor / Antigravity / Claude / Pi / Gemini, including app-bundled binaries) or configure an OpenAI-compatible API, then test connectivity.
 
 ---
 

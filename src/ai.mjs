@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { loadConfig } from './config.mjs';
 import { buildShellEnv, getPosixShell, redactSensitiveText, shellQuote } from './shell.mjs';
@@ -6,44 +8,137 @@ import { syncRouterFile, syncSharedSkillSymlinks } from './router.mjs';
 
 const MAX_CLI_BYTES = 512 * 1024;
 
+function listCursorAgentCandidates() {
+  const home = os.homedir();
+  const found = [path.join(home, '.local', 'bin', 'cursor-agent')];
+  const versionsDir = path.join(home, '.local', 'share', 'cursor-agent', 'versions');
+  try {
+    const versions = fs.readdirSync(versionsDir).sort().reverse();
+    for (const version of versions) {
+      found.push(path.join(versionsDir, version, 'cursor-agent'));
+    }
+  } catch {
+    // ignore missing Cursor Agent install dir
+  }
+  return found;
+}
+
 const KNOWN_CLIS = [
-  { id: 'codex', label: 'Codex CLI (OpenAI)', bin: 'codex', versionArgs: ['--version'] },
-  { id: 'claude', label: 'Claude Code CLI', bin: 'claude', versionArgs: ['--version'] },
-  { id: 'pi', label: 'Pi Coding Agent CLI', bin: 'pi', versionArgs: ['--version'] },
-  { id: 'gemini', label: 'Gemini CLI', bin: 'gemini', versionArgs: ['--version'] },
+  {
+    id: 'codex',
+    label: 'Codex CLI (OpenAI)',
+    bins: ['codex'],
+    versionArgs: ['--version'],
+    extraPaths: () => {
+      const home = os.homedir();
+      return [
+        path.join(home, '.local', 'bin', 'codex'),
+        path.join(home, '.codex', 'bin', 'codex'),
+        '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
+        path.join(home, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'),
+        '/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex',
+        path.join(home, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'),
+      ];
+    },
+  },
+  {
+    id: 'cursor',
+    label: 'Cursor Agent CLI',
+    bins: ['cursor-agent'],
+    versionArgs: ['--version'],
+    extraPaths: listCursorAgentCandidates,
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity CLI',
+    bins: ['agy', 'antigravity'],
+    versionArgs: ['--version'],
+    extraPaths: () => {
+      const home = os.homedir();
+      return [path.join(home, '.local', 'bin', 'agy'), path.join(home, '.local', 'bin', 'antigravity')];
+    },
+  },
+  { id: 'claude', label: 'Claude Code CLI', bins: ['claude'], versionArgs: ['--version'] },
+  { id: 'pi', label: 'Pi Coding Agent CLI', bins: ['pi'], versionArgs: ['--version'] },
+  { id: 'gemini', label: 'Gemini CLI', bins: ['gemini'], versionArgs: ['--version'] },
 ];
 
+function isExecutableFile(filePath) {
+  try {
+    fs.accessSync(filePath, fs.constants.X_OK);
+    const stat = fs.statSync(filePath);
+    return stat.isFile() || stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function lookupBinOnPath(bin, env) {
+  try {
+    const resolved = execFileSync('/bin/sh', ['-c', `command -v ${shellQuote(bin)}`], {
+      env,
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (!resolved || resolved.includes('\n') || !resolved.includes('/')) return '';
+    return isExecutableFile(resolved) ? resolved : '';
+  } catch {
+    return '';
+  }
+}
+
+function resolveCliBinary(item, env) {
+  for (const bin of item.bins || []) {
+    const onPath = lookupBinOnPath(bin, env);
+    if (onPath) return onPath;
+  }
+  const extras = typeof item.extraPaths === 'function' ? item.extraPaths() : item.extraPaths || [];
+  for (const candidate of extras) {
+    if (candidate && isExecutableFile(candidate)) return candidate;
+  }
+  return '';
+}
+
+function readCliVersion(binPath, versionArgs, env) {
+  try {
+    return execFileSync(binPath, versionArgs, {
+      env,
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .trim()
+      .split('\n')[0];
+  } catch {
+    return '';
+  }
+}
+
 /**
- * 扫描本机已安装的 AI CLI 运行时，供设置页下拉选择
+ * 扫描本机已安装的 AI CLI 运行时，供设置页下拉选择。
+ * 除 PATH 外，还会检查 ChatGPT/Codex 应用内置 CLI、Cursor Agent 与 Antigravity 常见安装位置。
  */
 export function detectAvailableAiClis() {
   const env = buildShellEnv();
   return KNOWN_CLIS.map((item) => {
-    try {
-      const binPath = execFileSync('which', [item.bin], {
-        env,
-        encoding: 'utf8',
-        timeout: 2000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      let version = '';
-      try {
-        version = execFileSync(item.bin, item.versionArgs, {
-          env,
-          encoding: 'utf8',
-          timeout: 3000,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        })
-          .trim()
-          .split('\n')[0];
-      } catch {
-        version = '';
-      }
-      return { ...item, available: Boolean(binPath), path: binPath, version };
-    } catch {
-      return { ...item, available: false, path: '', version: '' };
-    }
+    const binPath = resolveCliBinary(item, env);
+    const version = binPath ? readCliVersion(binPath, item.versionArgs, env) : '';
+    return {
+      id: item.id,
+      label: item.label,
+      bin: (item.bins || [])[0] || item.id,
+      versionArgs: item.versionArgs,
+      available: Boolean(binPath),
+      path: binPath,
+      version,
+    };
   });
+}
+
+function resolveRuntimeBinary(cliRuntime) {
+  const found = detectAvailableAiClis().find((item) => item.id === cliRuntime);
+  return found?.path || '';
 }
 
 /**
@@ -156,17 +251,7 @@ function runLocalAiCli({
   const safeCwd = cwd || os.homedir();
   let cmd = '';
 
-  if (cliRuntime === 'codex') {
-    const sandboxFlag = allowWrite ? '--sandbox workspace-write' : '--sandbox read-only';
-    cmd = `codex exec ${sandboxFlag} --skip-git-repo-check -C ${shellQuote(safeCwd)} ${shellQuote(prompt)}`;
-  } else if (cliRuntime === 'claude') {
-    const permFlag = allowWrite ? '--permission-mode acceptEdits' : '';
-    cmd = `claude -p ${permFlag} ${shellQuote(prompt)}`;
-  } else if (cliRuntime === 'pi') {
-    cmd = `pi -p ${shellQuote(prompt)}`;
-  } else if (cliRuntime === 'gemini') {
-    cmd = `gemini -p ${shellQuote(prompt)}`;
-  } else if (cliRuntime === 'custom' && customCliTemplate) {
+  if (cliRuntime === 'custom' && customCliTemplate) {
     if (!customCliTemplate.includes('{{PROMPT}}')) {
       throw new Error('自定义 CLI 模板必须包含 {{PROMPT}} 占位符。');
     }
@@ -174,7 +259,32 @@ function runLocalAiCli({
       .replaceAll('{{PROMPT}}', shellQuote(prompt))
       .replaceAll('{{CWD}}', shellQuote(safeCwd));
   } else {
-    throw new Error(`未配置的本机 AI CLI 运行时：${cliRuntime}`);
+    const binPath = resolveRuntimeBinary(cliRuntime);
+    if (!binPath) {
+      throw new Error(`本机未找到 ${cliRuntime} 命令，请先安装或切换到其他可用 CLI。`);
+    }
+    const bin = shellQuote(binPath);
+    if (cliRuntime === 'codex') {
+      const sandboxFlag = allowWrite ? '--sandbox workspace-write' : '--sandbox read-only';
+      cmd = `${bin} exec ${sandboxFlag} --skip-git-repo-check -C ${shellQuote(safeCwd)} ${shellQuote(prompt)}`;
+    } else if (cliRuntime === 'claude') {
+      const permFlag = allowWrite ? '--permission-mode acceptEdits' : '';
+      cmd = `${bin} -p ${permFlag} ${shellQuote(prompt)}`;
+    } else if (cliRuntime === 'pi') {
+      cmd = `${bin} -p ${shellQuote(prompt)}`;
+    } else if (cliRuntime === 'gemini') {
+      cmd = `${bin} -p ${shellQuote(prompt)}`;
+    } else if (cliRuntime === 'cursor') {
+      const modeFlag = allowWrite ? '--force' : '--mode ask';
+      cmd = `${bin} -p ${modeFlag} --trust --workspace ${shellQuote(safeCwd)} ${shellQuote(prompt)}`;
+    } else if (cliRuntime === 'antigravity') {
+      const modeFlag = allowWrite
+        ? '--mode accept-edits --dangerously-skip-permissions'
+        : '--mode plan';
+      cmd = `${bin} -p ${modeFlag} --add-dir ${shellQuote(safeCwd)} ${shellQuote(prompt)}`;
+    } else {
+      throw new Error(`未配置的本机 AI CLI 运行时：${cliRuntime}`);
+    }
   }
 
   return new Promise((resolve) => {

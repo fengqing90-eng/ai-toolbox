@@ -43,6 +43,12 @@ export function buildShellEnv(extra = {}) {
     '/opt/homebrew/sbin',
     '/usr/local/bin',
     path.join(home, '.npm-global', 'bin'),
+    path.join(home, '.bun', 'bin'),
+    path.join(home, 'Library', 'pnpm'),
+    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin',
+    path.join(home, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin'),
+    '/Applications/Codex.app/Contents/Resources/codex-cli/bin',
+    path.join(home, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex-cli', 'bin'),
   ];
   const currentPath = process.env.PATH || '';
   const mergedPath = [

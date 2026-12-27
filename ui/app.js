@@ -468,7 +468,9 @@ function renderCards() {
               <button type="button" class="btn btn-secondary btn-sm" data-open="${escapeHtml(tool.id)}" data-focus="top">${escapeHtml(t('btnDetail'))}</button>
               ${
                 hasRecipes
-                  ? `<button type="button" class="btn ${isInstalled ? 'btn-secondary' : 'btn-primary'} btn-sm" data-open="${escapeHtml(tool.id)}" data-focus="workbench">${escapeHtml(
+                  ? `<button type="button" class="btn ${isInstalled ? 'btn-secondary' : 'btn-primary'} btn-sm" data-open="${escapeHtml(tool.id)}" ${
+                      !isInstalled ? 'data-action="quick-install"' : 'data-focus="workbench"'
+                    }>${escapeHtml(
                       !isInstalled
                         ? t('btnInstall')
                         : (tool.targets || []).some((tgt) => tgt.scope === 'project' || tgt.scope === 'bot')
@@ -487,9 +489,81 @@ function renderCards() {
   grid.querySelectorAll('[data-open]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tool = state.tools.find((item) => item.id === btn.dataset.open);
-      if (tool) openDetailDrawer(tool, btn.dataset.focus === 'workbench');
+      if (!tool) return;
+      if (btn.dataset.action === 'quick-install') {
+        quickInstallFromCard(tool, btn);
+        return;
+      }
+      openDetailDrawer(tool, btn.dataset.focus === 'workbench');
     });
   });
+}
+
+function isDirectInstallTarget(target) {
+  const scope = target?.scope || 'global';
+  return scope === 'shared' || scope === 'global';
+}
+
+function pickQuickInstallTarget(tool) {
+  return (tool.targets || []).find(isDirectInstallTarget) || null;
+}
+
+function truncateToastError(text) {
+  const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+  return cleaned.length > 180 ? `${cleaned.slice(0, 180)}…` : cleaned;
+}
+
+async function quickInstallFromCard(tool, btn) {
+  const target = pickQuickInstallTarget(tool);
+  if (!target) {
+    showToast({ message: t('toastInstallNeedTarget', { name: tool.name }) });
+    openDetailDrawer(tool, true);
+    return;
+  }
+  if (target.requiresConfirm && !window.confirm(t('confirmHeavyInstall', { label: target.label }))) {
+    return;
+  }
+
+  const originalLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('btnInstalling');
+  try {
+    const res = await apiFetch('/api/install', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toolId: tool.id,
+        targetId: target.id,
+        dryRun: false,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showToast({
+        message: t('toastInstallFail', {
+          name: tool.name,
+          err: truncateToastError(data.output || data.error || 'Failed'),
+        }),
+        isError: true,
+        duration: 9000,
+      });
+      openDetailDrawer(tool, true);
+      return;
+    }
+    showToast({ message: t('toastInstallOk', { name: tool.name }) });
+    await loadData();
+  } catch (err) {
+    showToast({
+      message: t('toastInstallFail', { name: tool.name, err: truncateToastError(err.message) }),
+      isError: true,
+      duration: 9000,
+    });
+  } finally {
+    if (btn.isConnected) {
+      btn.disabled = false;
+      btn.textContent = originalLabel;
+    }
+  }
 }
 
 function openDetailDrawer(tool, focusWorkbench = false) {
@@ -1509,7 +1583,16 @@ async function openSettingsModal() {
   ].join('');
 
   document.getElementById('cfgAiMode').value = cfg.ai?.mode || 'none';
-  cliSel.value = cfg.ai?.cliRuntime || 'codex';
+  const preferredCli = cfg.ai?.cliRuntime || 'codex';
+  const preferredReady =
+    preferredCli === 'custom' ||
+    state.availableClis.some((item) => item.id === preferredCli && item.available);
+  if (preferredReady) {
+    cliSel.value = preferredCli;
+  } else {
+    const firstReady = state.availableClis.find((item) => item.available);
+    cliSel.value = firstReady ? firstReady.id : preferredCli;
+  }
   document.getElementById('cfgCustomCli').value = cfg.ai?.customCliTemplate || '';
   document.getElementById('cfgApiBase').value = cfg.ai?.apiBaseUrl || '';
   document.getElementById('cfgApiModel').value = cfg.ai?.apiModel || '';
