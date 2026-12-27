@@ -191,7 +191,7 @@
         </div>
       </div>
 
-      <form id="addForm" class="form-body">
+      <form id="addForm" class="form-body" novalidate>
         <!-- 来源模式切换：GitHub 开源项目 vs 本机/自建 Skill -->
         <div class="source-tabs" role="tablist">
           <button type="button" id="tabSourceGithub" class="source-tab active" data-source="github" role="tab" aria-selected="true" data-i18n="tabSourceGithub">GitHub 开源项目</button>
@@ -317,9 +317,11 @@
               <div class="field-block">
                 <label for="fieldScope" data-i18n="labelTargetScope"></label>
                 <select id="fieldScope" name="targetScope">
+                  <option value="shared" data-i18n="scopeShared"></option>
                   <option value="global" data-i18n="scopeGlobal"></option>
                   <option value="project" data-i18n="scopeProject"></option>
                   <option value="bot" data-i18n="scopeBot"></option>
+                  <option value="service" data-i18n="scopeService"></option>
                 </select>
               </div>
               <div class="field-block">
@@ -401,6 +403,10 @@
                 <label for="cfgApiKey" data-i18n="labelApiKey"></label>
                 <input id="cfgApiKey" name="apiKey" type="password" autocomplete="off" />
                 <span id="apiKeyStatusHint" class="field-hint"></span>
+                <label class="inline-check" style="margin-top:6px;">
+                  <input type="checkbox" id="cfgClearApiKey" name="clearApiKey" />
+                  <span data-i18n="labelClearApiKey"></span>
+                </label>
               </div>
             </div>
 
@@ -443,6 +449,11 @@
                 <label for="cfgWorkspaceDirs" data-i18n="labelWorkspaceDirs"></label>
                 <input id="cfgWorkspaceDirs" name="workspaceDirs" placeholder="~/Workspace, ~/Projects" />
               </div>
+            </div>
+
+            <div class="field-block">
+              <label for="cfgAllowedOrigins" data-i18n="labelAllowedOrigins"></label>
+              <input id="cfgAllowedOrigins" name="allowedOrigins" placeholder="https://internal.example.com" />
             </div>
 
             <div style="display:flex;gap:8px;flex-wrap:wrap;">

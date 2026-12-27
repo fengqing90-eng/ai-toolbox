@@ -33,7 +33,7 @@ AI 工具每天层出不穷，但装完往往只停留在某一次对话记忆�
 ## 核心特性
 
 - **程序与个人数据解耦**：本仓库不含任何个人数据；你的清单默认存放在 `~/.ai-toolbox/data`，可绑定任意私有 Git 仓库（GitHub / GitLab / 内网 Git）跨设备同步。
-- **单源共享 + 自动路由表（不再重复拷贝）**：共享型能力（Skill / CLI / MCP / 沙箱）本机只装一份到统一共享库（`~/.ai-toolbox/store/skills`），自动软链给全部 AI 客户端共用，并自动维护 `~/.ai-toolbox/ROUTER.md` 动态路由表，让 AI 在任意会话按场景直接定位；仅真正的业务代码依赖（SDK / 模板）按需集成进项目。
+- **单源共享 + 自动路由表（不再重复拷贝）**：共享型能力本机只装一份——其中 Skill 统一托管到 `~/.ai-toolbox/store/skills`（或软链你自建目录）并自动软链给本机已存在的 AI 客户端技能目录（如 `~/.agents/skills`、`~/.claude/skills`），CLI / MCP / 沙箱按配方全局安装到 `PATH`，并自动维护 `~/.ai-toolbox/ROUTER.md` 动态路由表；仅真正的业务代码依赖（SDK / 模板）按需集成进项目。
 - **同时支持 GitHub 与本机自建 Skill**：不仅支持贴 GitHub 链接（规则快解析 + 可配置 AI 深度解析与辅助安装），也支持直接收录你本机自己写的 Skill（读取 `SKILL.md`，软链原目录或托管共享库）。
 - **实时状态检测**：自动检查本机命令版本与项目安装路径，真实区分「已安装」与「收藏待装」。
 - **三端共用一套底座**：全局 CLI（适配 Cursor / Codex / Claude Code 等 AI 助手）、本地可视化 Web 面板（深浅主题 + 中英文切换），以及支持 iframe 嵌入的 HTTP API。
@@ -107,7 +107,7 @@ AI 工具每天层出不穷，但装完往往只停留在某一次对话记忆�
 
 ## 快速开始
 
-> 环境要求：Node.js `>= 20.0.0`（推荐 22+）、Git、[GitHub CLI (`gh`)](https://cli.github.com/)
+> 环境要求：Node.js `>= 20.0.0`（推荐 22+）、Git、POSIX Shell（`zsh` / `bash` / `sh`）、[GitHub CLI (`gh`)](https://cli.github.com/)（使用 GitHub 解析或 PR 同步前需先执行 `gh auth login`）。Web 面板默认加载可选网络字体，离线环境自动平滑回退系统字体，不影响任何功能。
 
 ```bash
 # 1. 克隆仓库并注册全局命令（macOS / Linux）
@@ -115,11 +115,13 @@ git clone https://github.com/fengqing90-eng/ai-toolbox.git
 cd ai-toolbox
 chmod +x bin/toolbox.mjs && mkdir -p ~/.local/bin
 ln -sf "$(pwd)/bin/toolbox.mjs" ~/.local/bin/toolbox
+# 确保 ~/.local/bin 在你的 PATH 中（若未生效可加入 ~/.zshrc 或 ~/.bashrc）
+export PATH="$HOME/.local/bin:$PATH"
 
 # 2. 让本机 AI（Cursor / Codex / Claude Code 等）自动认识工具箱（可选但推荐）
 toolbox setup-ai
 
-# 3. 启动可视化面板（默认 http://127.0.0.1:4173）
+# 3. 启动可视化面板（默认 http://127.0.0.1:4173，加 --no-open 不自动弹浏览器）
 toolbox ui
 ```
 
@@ -141,20 +143,24 @@ toolbox install <工具ID> [--dir <项目>] [--dry-run | --ai]
 toolbox config show                           # 查看本机配置与同步状态
 toolbox setup-ai [--dry-run]                  # 一键让本机 AI 助手自动发现工具箱与路由表
 toolbox sync-router                           # 重建 ~/.ai-toolbox/ROUTER.md 自动路由表
-toolbox pull / toolbox sync                   # 拉取或推送个人 Git 数据仓
-toolbox ui --port 4173                        # 启动 Web 面板与 HTTP API
+toolbox pull                                  # 从个人 Git 数据仓拉取最新清单
+toolbox sync                                  # 推送本机变更到个人 Git 数据仓
+toolbox ui --port 4173 [--no-open]            # 启动 Web 面板与 HTTP API
 ```
 
 ---
 
-## 业务系统嵌入与 HTTP API
+## 业务系统嵌入、安全边界与 HTTP API
 
-启动 `toolbox ui` 后（默认 `127.0.0.1:4173`）：
+启动 `toolbox ui` 后（仅监听 `127.0.0.1:4173`）：
+- **安全模型**：默认严格校验 `Host` 与同源 `Origin`；所有写操作与执行类 `POST` 接口均要求页面自动注入的进程级 `X-Toolbox-Token` 会话令牌。跨源嵌入业务系统需在「设置」的 `allowedOrigins` 白名单中显式添加来源（同步生成 `CSP frame-ancestors`），跨源未携带令牌的请求仅允许只读访问精简工具列表，隐藏本机路径、项目与 Bot 信息。
 - **iframe 嵌入**：`http://127.0.0.1:4173/?embed=1&lang=zh-CN&theme=light`
-- **常用接口**：
-  - `GET /api/tools` · `GET /api/github-meta?repo=owner/repo`
-  - `POST /api/install` · `POST /api/ai/analyze` · `POST /api/ai/install`
-  - `GET/POST /api/config` · `POST /api/git-init` · `POST /api/git-pull` · `POST /api/git-sync`
+- **完整接口**：
+  - 查询：`GET /api/tools` · `GET /api/tools/:id` · `GET /api/github-meta?repo=owner/repo` · `GET /api/local-skill?path=...` · `GET /api/targets` · `GET /api/config` · `GET /api/git-status`
+  - 收录与路由（需 `X-Toolbox-Token`）：`POST /api/tools` · `POST /api/tools/local` · `POST /api/router/sync`
+  - 安装与 AI（需 `X-Toolbox-Token`）：`POST /api/install` · `POST /api/ai/test` · `POST /api/ai/analyze` · `POST /api/ai/analyze-stream`（SSE 流式事件：`stage`/`chunk`/`result`/`error`） · `POST /api/ai/install`
+  - 配置与 Git 同步（需 `X-Toolbox-Token`）：`POST /api/config` · `POST /api/git-init` · `POST /api/git-pull` · `POST /api/git-sync`
+  - 错误响应统一返回 `{ "error": "..." }` 与标准状态码（`400` 参数错误 / `403` 来源或令牌拒绝 / `404` 不存在 / `409` ID 冲突 / `413` 请求体超限 / `500` 执行失败）。
 
 ---
 

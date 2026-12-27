@@ -33,7 +33,7 @@ New AI tools ship every day, yet most installs stay trapped inside a single chat
 ## Core Features
 
 - **Clean App / Data Separation**: This repository holds zero personal data. Your personal cards live in `~/.ai-toolbox/data` and sync to any private Git remote (GitHub / GitLab / internal Git).
-- **Single-Source Shared Store + Auto-Router**: Shared capabilities (Skills / CLIs / MCPs / Sandboxes) install **once** into `~/.ai-toolbox/store/skills` and symlink globally to all AI clients while auto-maintaining `~/.ai-toolbox/ROUTER.md` so any IDE/ADE session locates them instantly; only project-bound code (SDKs / templates) embeds into individual repos.
+- **Single-Source Shared Store + Auto-Router**: Shared capabilities install once — Skills live in `~/.ai-toolbox/store/skills` (or stay symlinked to your own local folder) and symlink globally to existing AI client skill directories (e.g. `~/.agents/skills`, `~/.claude/skills`), while CLIs / MCPs / Sandboxes install into global `PATH` via recipes and `~/.ai-toolbox/ROUTER.md` keeps every IDE/ADE session aligned; only project-bound code (SDKs / templates) embeds into individual repos.
 - **GitHub Repos & Your Own Local Skills**: Register GitHub repos via fast rule parse or configurable AI deep parse/install, or register your own local Skills (auto-reads `SKILL.md`, symlinked live or copied into the shared store).
 - **Live Status Inspection**: Checks real local binary versions and project install paths instead of relying on stale notes.
 - **Three Interfaces, One Core**: Global CLI (ready for Cursor / Codex / Claude Code and other AI assistants), local Visual Web Dashboard (Dark/Light + EN/ZH toggle), and iframe-embeddable HTTP APIs.
@@ -107,7 +107,7 @@ New AI tools ship every day, yet most installs stay trapped inside a single chat
 
 ## Quick Start
 
-> Requirements: Node.js `>= 20.0.0` (22+ recommended), Git, and [GitHub CLI (`gh`)](https://cli.github.com/)
+> Requirements: Node.js `>= 20.0.0` (22+ recommended), Git, a POSIX shell (`zsh` / `bash` / `sh`), and [GitHub CLI (`gh`)](https://cli.github.com/) (run `gh auth login` before GitHub parsing or PR sync). The Web UI loads optional web fonts and falls back cleanly to system fonts offline.
 
 ```bash
 # 1. Clone and link the global CLI (macOS / Linux)
@@ -115,11 +115,13 @@ git clone https://github.com/fengqing90-eng/ai-toolbox.git
 cd ai-toolbox
 chmod +x bin/toolbox.mjs && mkdir -p ~/.local/bin
 ln -sf "$(pwd)/bin/toolbox.mjs" ~/.local/bin/toolbox
+# Ensure ~/.local/bin is in your PATH (add to ~/.zshrc or ~/.bashrc if needed)
+export PATH="$HOME/.local/bin:$PATH"
 
 # 2. Let local AI clients (Cursor / Codex / Claude Code, etc.) discover your toolbox automatically
 toolbox setup-ai
 
-# 3. Launch the visual dashboard (default http://127.0.0.1:4173)
+# 3. Launch the visual dashboard (default http://127.0.0.1:4173; pass --no-open to skip browser launch)
 toolbox ui
 ```
 
@@ -141,20 +143,24 @@ toolbox install <tool-id> [--dir <path>] [--dry-run | --ai]
 toolbox config show                           # View local config and Git sync status
 toolbox setup-ai [--dry-run]                  # Auto-register toolbox & router into local AI clients
 toolbox sync-router                           # Rebuild ~/.ai-toolbox/ROUTER.md and shared symlinks
-toolbox pull / toolbox sync                   # Pull or push your personal Git data repo
-toolbox ui --port 4173                        # Start Web UI and HTTP API server
+toolbox pull                                  # Pull latest manifest from your personal Git repo
+toolbox sync                                  # Push local changes to your personal Git repo
+toolbox ui --port 4173 [--no-open]            # Start Web UI and HTTP API server
 ```
 
 ---
 
-## Business System Embed & HTTP API
+## Business System Embed, Security Boundary & HTTP API
 
-Once `toolbox ui` is running (default `127.0.0.1:4173`):
+Once `toolbox ui` is running (bound to `127.0.0.1:4173` only):
+- **Security Model**: Enforces `Host` and same-origin `Origin` checks by default. Every mutating or execution `POST` endpoint requires the per-process `X-Toolbox-Token` header injected into the same-origin page. To embed in a business system, explicitly whitelist its origin in Settings (`allowedOrigins`, which also sets `CSP frame-ancestors`); cross-origin callers without the session token receive a read-only, path-redacted tool list.
 - **iframe Embed**: `http://127.0.0.1:4173/?embed=1&lang=en&theme=light`
-- **Key Endpoints**:
-  - `GET /api/tools` · `GET /api/github-meta?repo=owner/repo`
-  - `POST /api/install` · `POST /api/ai/analyze` · `POST /api/ai/install`
-  - `GET/POST /api/config` · `POST /api/git-init` · `POST /api/git-pull` · `POST /api/git-sync`
+- **Endpoints**:
+  - Read: `GET /api/tools` · `GET /api/tools/:id` · `GET /api/github-meta?repo=owner/repo` · `GET /api/local-skill?path=...` · `GET /api/targets` · `GET /api/config` · `GET /api/git-status`
+  - Registry & Router (`X-Toolbox-Token` required): `POST /api/tools` · `POST /api/tools/local` · `POST /api/router/sync`
+  - Install & AI (`X-Toolbox-Token` required): `POST /api/install` · `POST /api/ai/test` · `POST /api/ai/analyze` · `POST /api/ai/analyze-stream` (SSE events: `stage`, `chunk`, `result`, `error`) · `POST /api/ai/install`
+  - Config & Git Sync (`X-Toolbox-Token` required): `POST /api/config` · `POST /api/git-init` · `POST /api/git-pull` · `POST /api/git-sync`
+  - Errors return `{ "error": "..." }` with standard HTTP codes (`400` bad input, `403` origin/token rejected, `404` not found, `409` ID conflict, `413` body too large, `500` execution failure).
 
 ---
 

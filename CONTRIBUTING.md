@@ -16,8 +16,9 @@
    ```bash
    node ./bin/toolbox.mjs ui --no-open
    ```
-3. 提交前确保所有脚本通过语法检查，并且**不要在通用程序仓中提交任何个人路径、私有工具数据或密钥**：
+3. 提交前确保所有脚本通过语法检查（任一失败即返回非零退出码），并且**不要在通用程序仓中提交任何个人路径、私有工具数据或密钥**：
    ```bash
+   set -e
    for f in bin/toolbox.mjs src/*.mjs ui/i18n.js ui/app.js; do node --check "$f"; done
    ```
 4. 发起 Pull Request，清晰说明改动背景、测试方式与效果截图。

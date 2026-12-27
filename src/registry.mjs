@@ -3,14 +3,16 @@ import path from 'node:path';
 import os from 'node:os';
 import { execSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { expandHome, getDataPaths, loadConfig } from './config.mjs';
-import { buildShellEnv } from './shell.mjs';
+import { expandHome, getDataPaths, loadConfig, loadLocalSkillPaths } from './config.mjs';
+import { buildShellEnv, getPosixShell, writeFileAtomic } from './shell.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 程序仓库根目录（仅用于加载静态 UI 资源与通用示例，不存放任何个人数据）
 export const REPO_ROOT = path.resolve(__dirname, '..');
+
+const VALID_TYPES = new Set(['skill', 'cli-tool', 'sandbox-agent', 'mcp', 'sdk-package', 'template']);
+const VALID_SCOPES = new Set(['shared', 'global', 'project', 'bot', 'service']);
 
 /**
  * 读取本机安装记录（存于 ~/.ai-toolbox/state.json，不进 Git）
@@ -18,11 +20,8 @@ export const REPO_ROOT = path.resolve(__dirname, '..');
 export function loadLocalState() {
   const { stateFile } = getDataPaths();
   try {
-    if (!fs.existsSync(stateFile)) {
-      return { installs: [] };
-    }
-    const raw = fs.readFileSync(stateFile, 'utf8');
-    const parsed = JSON.parse(raw);
+    if (!fs.existsSync(stateFile)) return { installs: [] };
+    const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     return Array.isArray(parsed.installs) ? parsed : { installs: [] };
   } catch {
     return { installs: [] };
@@ -30,32 +29,38 @@ export function loadLocalState() {
 }
 
 /**
- * 写入本机安装记录
+ * 写入本机安装记录（原子写入，权限 0600）
  */
 export function saveLocalState(state) {
   const { stateFile } = getDataPaths();
-  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  writeFileAtomic(stateFile, JSON.stringify(state, null, 2) + '\n', 0o600);
 }
 
 /**
- * 从当前配置的数据目录加载所有已注册工具清单
+ * 加载所有已注册工具清单（逐文件隔离 JSON 损坏，不因单个文件损坏拖垮整个列表）
  */
-export function loadTools(cfg = loadConfig()) {
+export function loadTools(cfg = loadConfig(), { warnings } = {}) {
   const { toolsDir } = getDataPaths(cfg);
   if (!fs.existsSync(toolsDir)) return [];
   const files = fs
     .readdirSync(toolsDir)
     .filter((f) => f.endsWith('.json'))
     .sort();
-  return files.map((file) => {
+  const tools = [];
+  for (const file of files) {
     const fullPath = path.join(toolsDir, file);
-    const data = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-    return {
-      ...data,
-      _file: fullPath,
-    };
-  });
+    try {
+      const data = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+      if (!data || typeof data !== 'object' || !data.id) {
+        if (Array.isArray(warnings)) warnings.push(`${file}: missing tool id`);
+        continue;
+      }
+      tools.push({ ...data, _file: fullPath });
+    } catch (err) {
+      if (Array.isArray(warnings)) warnings.push(`${file}: ${err.message}`);
+    }
+  }
+  return tools;
 }
 
 /**
@@ -67,12 +72,40 @@ export function getToolById(id, cfg = loadConfig()) {
 }
 
 /**
- * 保存或更新工具清单到本机个人数据目录
+ * 校验并保存工具清单到本机个人数据目录（原子写 + 防不同来源静默覆盖）
  */
-export function saveTool(tool, cfg = loadConfig()) {
+export function saveTool(tool, cfg = loadConfig(), { overwrite = false } = {}) {
   if (!tool.id || !/^[a-z0-9-]+$/.test(tool.id)) {
     throw new Error('工具 id 必填，且只能包含小写字母、数字和连字符 (-)');
   }
+  if (!tool.name || !String(tool.name).trim()) {
+    throw new Error('工具名称必填 / Tool name is required.');
+  }
+  if (!tool.summary || !String(tool.summary).trim()) {
+    throw new Error('工具一句话定位必填 / Tool summary is required.');
+  }
+  if (tool.type && !VALID_TYPES.has(tool.type)) {
+    throw new Error(`无效的工具类型：${tool.type}`);
+  }
+  for (const tgt of tool.targets || []) {
+    if (tgt.scope && !VALID_SCOPES.has(tgt.scope)) {
+      throw new Error(`无效的安装范围 scope：${tgt.scope}`);
+    }
+  }
+
+  const existing = getToolById(tool.id, cfg);
+  if (existing && !overwrite) {
+    const existingRepo = String(existing.repo || '').trim().toLowerCase().replace(/\/+$/, '');
+    const incomingRepo = String(tool.repo || '').trim().toLowerCase().replace(/\/+$/, '');
+    if (existingRepo && incomingRepo && existingRepo !== incomingRepo) {
+      const err = new Error(
+        `工具 ID "${tool.id}" 已绑定仓库 ${existing.repo}，与新仓库 ${tool.repo} 冲突。请更换 ID 或显式覆盖。`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
   const { toolsDir } = getDataPaths(cfg);
   const clean = { ...tool };
   delete clean._file;
@@ -81,26 +114,85 @@ export function saveTool(tool, cfg = loadConfig()) {
   delete clean.alreadyRegistered;
   delete clean.analyzedBy;
   delete clean._readmeSnippet;
+  delete clean.overwrite;
   if (!clean.addedAt) {
-    clean.addedAt = new Date().toISOString().slice(0, 10);
+    clean.addedAt = existing?.addedAt || new Date().toISOString().slice(0, 10);
   }
   fs.mkdirSync(toolsDir, { recursive: true });
   const filePath = path.join(toolsDir, `${clean.id}.json`);
-  fs.writeFileSync(filePath, JSON.stringify(clean, null, 2) + '\n', 'utf8');
+  writeFileAtomic(filePath, JSON.stringify(clean, null, 2) + '\n', 0o644);
   return filePath;
 }
 
 /**
- * 执行一条快速只读检测命令（3 秒超时）
+ * 受限只读检测执行器：优先安全解析 command -v <bin>（不经 Shell 执行任意元字符），其次受控执行
  */
-function runDetectCommand(cmd) {
+function runSafeDetect(cmd) {
+  const trimmed = String(cmd || '').trim();
+  if (!trimmed) return { ok: false, output: '' };
+
+  // 安全快路径 1：单条 command -v <bin>
+  const simpleWhich = trimmed.match(/^command\s+-v\s+([a-zA-Z0-9._-]+)(?:\s*>\/dev\/null(?:\s+2>&1)?)?$/);
+  if (simpleWhich) {
+    try {
+      const out = execFileSync('which', [simpleWhich[1]], {
+        env: buildShellEnv(),
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      return { ok: Boolean(out), output: out };
+    } catch {
+      return { ok: false, output: '' };
+    }
+  }
+
+  // 安全快路径 2：多条 command -v a && command -v b
+  if (/^(?:command\s+-v\s+[a-zA-Z0-9._-]+(?:\s*>\/dev\/null(?:\s+2>&1)?)?(?:\s*&&\s*)?)+$/.test(trimmed)) {
+    const bins = [...trimmed.matchAll(/command\s+-v\s+([a-zA-Z0-9._-]+)/g)].map((m) => m[1]);
+    for (const bin of bins) {
+      try {
+        execFileSync('which', [bin], {
+          env: buildShellEnv(),
+          encoding: 'utf8',
+          timeout: 2000,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+      } catch {
+        return { ok: false, output: '' };
+      }
+    }
+    return { ok: true, output: bins.join(',') };
+  }
+
+  // 安全快路径 3：纯版本命令如 `<bin> --version` 或 `<bin> version`
+  const simpleVer = trimmed.match(/^([a-zA-Z0-9._-]+)\s+(--version|-v|-V|version)$/);
+  if (simpleVer) {
+    try {
+      const out = execFileSync(simpleVer[1], [simpleVer[2]], {
+        env: buildShellEnv(),
+        encoding: 'utf8',
+        timeout: 3000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+      return { ok: true, output: out };
+    } catch {
+      return { ok: false, output: '' };
+    }
+  }
+
+  // 兜底：拒绝明显包含危险命令连接符的自定义检测，防止加载恶意清单时自动执行任意命令
+  if (/[;`$()|<>]/.test(trimmed)) {
+    return { ok: false, output: '' };
+  }
+
   try {
-    const out = execSync(cmd, {
+    const out = execSync(trimmed, {
       env: buildShellEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 3000,
       encoding: 'utf8',
-      shell: '/bin/zsh',
+      shell: getPosixShell(),
     });
     return { ok: true, output: (out || '').trim() };
   } catch {
@@ -109,23 +201,30 @@ function runDetectCommand(cmd) {
 }
 
 /**
- * 检测某个工具在当前机器上的实时安装状态
+ * 检测某个工具在当前机器上的实时安装状态（按数据目录隔离安装记录，绝不伪造未知版本号）
  */
 export function detectToolStatus(tool, localState = loadLocalState()) {
-  const { storeSkillsDir } = getDataPaths();
+  const { dataDir, storeSkillsDir } = getDataPaths();
+  const localMap = loadLocalSkillPaths();
   const targetStatuses = [];
   let installedAnywhere = false;
   let primaryVersion = '';
 
-  const toolRecords = localState.installs.filter((item) => item.toolId === tool.id);
+  // 过滤出属于当前数据仓（或旧格式无 dataDir）的安装记录
+  const toolRecords = localState.installs.filter(
+    (item) => item.toolId === tool.id && (!item.dataDir || item.dataDir === dataDir)
+  );
 
-  // 检测单源共享型 Skill（直接读 localPath 或 ~/.ai-toolbox/store/skills/<name>/SKILL.md）
+  // 检测单源共享型 Skill（优先 local-paths.json -> 兼容 localPath -> ~/.ai-toolbox/store/skills）
   let sharedSkillPath = '';
   if (tool.type === 'skill') {
-    if (tool.localPath && fs.existsSync(path.join(expandHome(tool.localPath), 'SKILL.md'))) {
+    const mapped = localMap[tool.id];
+    if (mapped && fs.existsSync(path.join(expandHome(mapped), 'SKILL.md'))) {
+      sharedSkillPath = expandHome(mapped);
+    } else if (tool.localPath && fs.existsSync(path.join(expandHome(tool.localPath), 'SKILL.md'))) {
       sharedSkillPath = expandHome(tool.localPath);
     } else {
-      const names = [tool.skillName, tool.id, tool.id.replace(/-skill$/, '')].filter(Boolean);
+      const names = [tool.id, tool.skillName, tool.id.replace(/-skill$/, '')].filter(Boolean);
       for (const n of names) {
         const candidate = path.join(storeSkillsDir, n);
         if (fs.existsSync(path.join(candidate, 'SKILL.md'))) {
@@ -151,9 +250,8 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
         }
         const rec = toolRecords.find((r) => r.targetId === target.id);
         if (!version && rec?.installedVersion) version = rec.installedVersion;
-        if (!version && tool.latestVersion) version = tool.latestVersion;
       } else if (target.detectCmd) {
-        const res = runDetectCommand(target.detectCmd);
+        const res = runSafeDetect(target.detectCmd);
         installed = res.ok;
       }
       if (installed) {
@@ -173,11 +271,11 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
       let installed = false;
       let version = '';
       if (target.detectCmd) {
-        const res = runDetectCommand(target.detectCmd);
+        const res = runSafeDetect(target.detectCmd);
         installed = res.ok;
       }
       if (installed && target.versionCmd) {
-        const vRes = runDetectCommand(target.versionCmd);
+        const vRes = runSafeDetect(target.versionCmd);
         if (vRes.ok && vRes.output) {
           version = vRes.output.split('\n')[0].trim();
         }
@@ -200,6 +298,7 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
       const validLocations = [];
       let detectedVersion = '';
       for (const rec of matchedRecords) {
+        if (!rec.locationPath || !fs.existsSync(rec.locationPath)) continue;
         if (!target.detectPath) {
           validLocations.push(rec.locationLabel || rec.locationPath);
           if (!detectedVersion && rec.installedVersion) detectedVersion = rec.installedVersion;
@@ -209,7 +308,6 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
         if (fs.existsSync(checkFullPath)) {
           validLocations.push(rec.locationLabel || rec.locationPath);
           if (!detectedVersion) {
-            // 优先从已安装的 package.json 或 SKILL.md 尝试读版本，否则回退安装时记录的版本
             try {
               const fileContent = fs.readFileSync(checkFullPath, 'utf8');
               if (checkFullPath.endsWith('package.json')) {
@@ -265,7 +363,7 @@ export function detectToolStatus(tool, localState = loadLocalState()) {
 }
 
 /**
- * 发现用户配置的工作区目录中的项目（通用逻辑，不再写死任何个人目录）
+ * 发现用户配置的工作区目录中的项目（容错普通文件或无权限目录）
  */
 export function discoverWorkspaceProjects(cfg = loadConfig()) {
   const dirs = cfg.workspaceDirs || [];
@@ -273,65 +371,82 @@ export function discoverWorkspaceProjects(cfg = loadConfig()) {
   const seen = new Set();
 
   for (const workspaceDir of dirs) {
-    if (!fs.existsSync(workspaceDir)) continue;
-    const entries = fs.readdirSync(workspaceDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-      const fullPath = path.join(workspaceDir, entry.name);
-      if (seen.has(fullPath)) continue;
-      const hasGit = fs.existsSync(path.join(fullPath, '.git'));
-      const hasPkg = fs.existsSync(path.join(fullPath, 'package.json'));
-      const hasPy = fs.existsSync(path.join(fullPath, 'pyproject.toml'));
-      const hasAgents = fs.existsSync(path.join(fullPath, 'AGENTS.md'));
-      if (hasGit || hasPkg || hasPy || hasAgents) {
-        seen.add(fullPath);
-        projects.push({
-          name: entry.name,
-          path: fullPath,
-          isGit: hasGit,
-        });
+    try {
+      if (!fs.existsSync(workspaceDir) || !fs.statSync(workspaceDir).isDirectory()) continue;
+      const entries = fs.readdirSync(workspaceDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const fullPath = path.join(workspaceDir, entry.name);
+        if (seen.has(fullPath)) continue;
+        const hasGit = fs.existsSync(path.join(fullPath, '.git'));
+        const hasPkg = fs.existsSync(path.join(fullPath, 'package.json'));
+        const hasPy = fs.existsSync(path.join(fullPath, 'pyproject.toml'));
+        const hasAgents = fs.existsSync(path.join(fullPath, 'AGENTS.md'));
+        if (hasGit || hasPkg || hasPy || hasAgents) {
+          seen.add(fullPath);
+          projects.push({ name: entry.name, path: fullPath, isGit: hasGit });
+        }
       }
+    } catch {
+      // 跳过无权访问或无效的扫描路径
     }
   }
   return projects.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
- * 自动发现本机 Orca Bots（如用户未安装 Orca 则自然返回空数组）
+ * 自动发现本机 Orca Bots（如未安装则自然返回空数组）
  */
 export function discoverOrcaBots() {
   const botsRoot = path.join(os.homedir(), '.orca', 'bots');
-  if (!fs.existsSync(botsRoot)) return [];
-  const entries = fs.readdirSync(botsRoot, { withFileTypes: true });
-  const bots = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('group-')) continue;
-    const botHome = path.join(botsRoot, entry.name);
-    const botJsonPath = path.join(botHome, 'bot.json');
-    let displayName = entry.name;
-    let roleSummary = '';
-    if (fs.existsSync(botJsonPath)) {
-      try {
-        const meta = JSON.parse(fs.readFileSync(botJsonPath, 'utf8'));
-        displayName = meta.name || meta.displayName || entry.name;
-        roleSummary = meta.purpose || meta.description || '';
-      } catch {
-        // 忽略损坏的 bot.json
+  try {
+    if (!fs.existsSync(botsRoot) || !fs.statSync(botsRoot).isDirectory()) return [];
+    const entries = fs.readdirSync(botsRoot, { withFileTypes: true });
+    const bots = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('group-')) continue;
+      const botHome = path.join(botsRoot, entry.name);
+      const botJsonPath = path.join(botHome, 'bot.json');
+      let displayName = entry.name;
+      let roleSummary = '';
+      if (fs.existsSync(botJsonPath)) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(botJsonPath, 'utf8'));
+          displayName = meta.name || meta.displayName || entry.name;
+          roleSummary = meta.purpose || meta.description || '';
+        } catch {
+          // ignore
+        }
       }
+      bots.push({
+        dirName: entry.name,
+        name: displayName,
+        homeDir: botHome,
+        skillsDir: path.join(botHome, 'skills'),
+        roleSummary,
+      });
     }
-    bots.push({
-      dirName: entry.name,
-      name: displayName,
-      homeDir: botHome,
-      skillsDir: path.join(botHome, 'skills'),
-      roleSummary,
-    });
+    return bots.sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
   }
-  return bots.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
- * 从 README 代码块中提取常见的安装命令并自动构造安装配方
+ * 去除 npm 包名尾部的 @version（保留 @scope/name 前缀）
+ */
+function stripNpmVersion(pkgSpec) {
+  const s = String(pkgSpec || '').trim().replace(/^["']|["']$/g, '');
+  if (s.startsWith('@')) {
+    const idx = s.indexOf('@', 1);
+    return idx > 0 ? s.slice(0, idx) : s;
+  }
+  const idx = s.indexOf('@');
+  return idx > 0 ? s.slice(0, idx) : s;
+}
+
+/**
+ * 从 README 代码块中提取常见的安装命令并自动构造安装配方（确保 Skill 类型默认生成 shared 配方）
  */
 function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
   const recipes = [];
@@ -368,6 +483,19 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
     recipes.push({ ...recipe, id });
   };
 
+  // 若识别为 Skill，优先提供统一共享库安装配方（匹配 ROUTER.md 的无 --dir shared 推荐）
+  if (inferredType === 'skill' && repoUrl) {
+    const ownerRepo = repoUrl.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+    pushRecipe({
+      id: 'shared-skill',
+      label: '安装到本机统一共享技能库（全机共用一份）',
+      scope: 'shared',
+      env: 'both',
+      installCmd: `TMP_SK=$(mktemp -d) && (cd "$TMP_SK" && npx -y skills add ${ownerRepo}) && mkdir -p {{SHARED_SKILLS_DIR}} && rm -rf {{SHARED_SKILLS_DIR}}/${slugId} && cp -R "$TMP_SK/.agents/skills/"* {{SHARED_SKILLS_DIR}}/ && rm -rf "$TMP_SK"`,
+      notes: '统一装入 ~/.ai-toolbox/store/skills 并自动软链给本机 AI 客户端共用。',
+    });
+  }
+
   for (const line of candidateLines) {
     if (/^npx\s+(-y\s+)?skills\s+add\s+/i.test(line)) {
       pushRecipe({
@@ -379,7 +507,7 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
       });
       continue;
     }
-    const uvMatch = line.match(/^uv\s+tool\s+install\s+["']?([a-zA-Z0-9._-]+)(?:\[[^\]]+\])?["']?/);
+    const uvMatch = line.match(/^uv\s+tool\s+install\s+["']?([a-zA-Z0-9._-]+)(?:\[[^\]]+\])?(?:==[^\s"']+)?["']?/);
     if (uvMatch) {
       const bin = uvMatch[1];
       pushRecipe({
@@ -393,18 +521,36 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
       });
       continue;
     }
-    const npmGlobal = line.match(/^(?:npm\s+(?:install|i)\s+-g|pnpm\s+add\s+-g|bun\s+add\s+-g)\s+(?:--[a-z-]+\s+)*([@a-zA-Z0-9._/-]+)/);
-    if (npmGlobal) {
-      const pkg = npmGlobal[1];
-      const guessBin = pkg.includes('/') ? pkg.split('/').pop() : pkg;
-      pushRecipe({
-        id: 'local-npm',
-        label: `Global CLI via npm (${pkg})`,
-        scope: 'global',
-        env: 'ade',
-        detectCmd: `command -v ${guessBin} >/dev/null 2>&1`,
-        installCmd: line,
-      });
+    // 跳过选项参数（如 --save / -D / -g），精准提取包名并去除 @version
+    if (/^(?:npm\s+(?:install|i)|pnpm\s+add|bun\s+add)\s+/i.test(line)) {
+      const tokens = line.split(/\s+/).slice(2);
+      const isGlobal = tokens.some((tok) => tok === '-g' || tok === '--global');
+      const pkgTok = tokens.find((tok) => tok && !tok.startsWith('-'));
+      if (pkgTok) {
+        const cleanPkg = stripNpmVersion(pkgTok);
+        if (cleanPkg && /^[a-zA-Z0-9@._/-]+$/.test(cleanPkg)) {
+          if (isGlobal) {
+            const guessBin = cleanPkg.includes('/') ? cleanPkg.split('/').pop() : cleanPkg;
+            pushRecipe({
+              id: 'local-npm',
+              label: `Global CLI via npm (${cleanPkg})`,
+              scope: 'global',
+              env: 'ade',
+              detectCmd: `command -v ${guessBin} >/dev/null 2>&1`,
+              installCmd: line,
+            });
+          } else {
+            pushRecipe({
+              id: 'project-npm',
+              label: `Install into Project (${cleanPkg})`,
+              scope: 'project',
+              env: 'business',
+              detectPath: `node_modules/${cleanPkg}/package.json`,
+              installCmd: `cd {{TARGET_DIR}} && ${line}`,
+            });
+          }
+        }
+      }
       continue;
     }
     const brewMatch = line.match(/^brew\s+install\s+(?:--cask\s+)?([a-zA-Z0-9._/-]+)/);
@@ -432,20 +578,7 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
       });
       continue;
     }
-    const npmProj = line.match(/^npm\s+(?:install|i)\s+(?!-g\b)([@a-zA-Z0-9._/-]+)/);
-    if (npmProj && !line.includes(' -g')) {
-      const pkg = npmProj[1];
-      pushRecipe({
-        id: 'project-npm',
-        label: `Install into Project (${pkg})`,
-        scope: 'project',
-        env: 'business',
-        detectPath: `node_modules/${pkg}/package.json`,
-        installCmd: `cd {{TARGET_DIR}} && ${line}`,
-      });
-      continue;
-    }
-    const pipMatch = line.match(/^(?:pip3?|pipx)\s+install\s+["']?([a-zA-Z0-9._-]+)["']?/);
+    const pipMatch = line.match(/^(?:pip3?|pipx)\s+install\s+(?:--[a-z-]+\s+)*["']?([a-zA-Z0-9._-]+)["']?/);
     if (pipMatch && !recipes.some((r) => r.id.startsWith('local-uv'))) {
       const pkg = pipMatch[1];
       pushRecipe({
@@ -459,24 +592,14 @@ function extractInstallRecipes(readme, { repoUrl, slugId, inferredType }) {
     }
   }
 
-  if (inferredType === 'skill' && recipes.length === 0 && repoUrl) {
-    const ownerRepo = repoUrl.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
-    pushRecipe({
-      id: 'project-skill',
-      label: 'Install Skill into Project',
-      scope: 'project',
-      env: 'both',
-      installCmd: `cd {{TARGET_DIR}} && npx -y skills add ${ownerRepo}`,
-    });
-  }
-
   if (recipes.length === 0 && repoUrl) {
     pushRecipe({
       id: 'repo-clone',
-      label: 'Clone Repository Locally',
-      scope: 'global',
+      label: 'Clone Repository to Target Project Dir',
+      scope: 'project',
       env: 'ade',
-      installCmd: `git clone ${repoUrl}`,
+      installCmd: `git clone ${repoUrl} {{TARGET_DIR}}/${slugId}`,
+      notes: 'README 中未检测到标准包管理器安装命令，可克隆到指定目录参考或试用。',
     });
   }
 
@@ -536,7 +659,6 @@ export function fetchGithubRepoMeta(repoSlug) {
     readme = '';
   }
 
-  // 自动获取仓库最新 Release 或 Tag 版本号
   let latestVersion = '';
   try {
     latestVersion = execFileSync('gh', ['api', `repos/${ownerRepo}/releases/latest`, '--jq', '.tag_name'], {
@@ -634,13 +756,13 @@ export function fetchGithubRepoMeta(repoSlug) {
   const projectIntegrationNote =
     deliveryMode === 'shared'
       ? type === 'skill'
-        ? '本机统一安装一份到共享技能库（~/.ai-toolbox/store/skills），通过软链给所有 IDE/ADE 共用，无需拷贝到每个项目。'
-        : '本机统一安装一份全局共用，所有 IDE/ADE 会话通过自动路由表按需直接调用。'
+        ? '本机统一安装一份到共享技能库（~/.ai-toolbox/store/skills），通过软链给所有 AI 客户端共用，无需拷贝到每个项目。'
+        : '本机统一安装一份全局共用，所有 AI 会话通过自动路由表按需直接调用。'
       : `可直接作为依赖或模板集成到指定业务项目（检测到 ${targets.length} 个安装配方）。`;
   const projectIntegrationNoteEn =
     deliveryMode === 'shared'
       ? type === 'skill'
-        ? 'Install once into the unified local shared store (~/.ai-toolbox/store/skills) and share across all IDE/ADE clients via symlinks.'
+        ? 'Install once into the unified local shared store (~/.ai-toolbox/store/skills) and share across AI clients via symlinks.'
         : 'Install once locally and share across all AI sessions via the auto-generated router.'
       : `Embed directly into target business projects (${targets.length} install recipe(s) detected).`;
 
@@ -692,12 +814,19 @@ export function fetchGithubRepoMeta(repoSlug) {
 }
 
 /**
- * 按关键字过滤工具列表
+ * 按关键字过滤工具列表（与前端统一包含 triggers 与全部多语言 i18n 字段）
  */
 export function searchTools(tools, query) {
   const q = (query || '').trim().toLowerCase();
   if (!q) return tools;
   return tools.filter((t) => {
+    const i18nChunks = Object.values(t.i18n || {}).flatMap((b) => [
+      b.category,
+      b.summary,
+      b.projectIntegrationNote,
+      b.businessIntegrationSummary,
+      b.notes,
+    ]);
     const haystack = [
       t.id,
       t.name,
@@ -707,6 +836,8 @@ export function searchTools(tools, query) {
       t.notes,
       t.projectIntegrationNote,
       t.businessIntegration?.summary,
+      ...i18nChunks,
+      ...(t.triggers || []),
       ...(t.tags || []),
     ]
       .filter(Boolean)
